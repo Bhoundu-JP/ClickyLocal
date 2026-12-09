@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "Clicky Local Bridge",
+  "version": "1.0.2",
+  "description": "Lets Clicky Local, running on this PC, search Google and read or use pages in your Chrome. It only talks to Clicky on this computer.",
+  "permissions": ["tabs", "scripting", "alarms"],
+  "host_permissions": ["<all_urls>"],
+  "background": { "service_worker": "background.js" },
+  "action": { "default_popup": "popup.html", "default_title": "Clicky Local" },
+  "icons": { "16": "icon.png", "48": "icon.png", "128": "icon.png" }
+}

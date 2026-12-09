@@ -1,0 +1,243 @@
+using System;
+using System.Drawing;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+
+namespace ClickyLocal;
+
+public static class Program
+{
+    [STAThread]
+    public static void Main()
+    {
+        var cli = Environment.GetCommandLineArgs();
+        int selfTest = Array.IndexOf(cli, "--selftest-job");
+        if (selfTest > 0 && selfTest + 1 < cli.Length) { SelfTestJob(cli[selfTest + 1]); return; }
+
+        using var mutex = new Mutex(true, "ClickyLocal.SingleInstance", out bool created);
+        if (!created) return;
+
+        Extras.SeedBuiltIns();
+        var app = new System.Windows.Application { ShutdownMode = System.Windows.ShutdownMode.OnExplicitShutdown };
+        var settings = Settings.Load();
+        var overlay = new OverlayWindow();
+        overlay.ApplySettings(settings);
+        NotchWindow notch = null!;
+        using var hook = new KeyboardHook { Mode = settings.Hotkey };
+        var recorder = new Recorder();
+
+        void Say(string t) => notch?.SetStatus(t);
+
+        var companion = new Companion(settings, overlay, Say);
+        var settingsPages = new SettingsPages(settings, companion, overlay,
+            mode => hook.Mode = mode, lang => WhisperServer.Restart(lang), () => notch.ResetSize());
+        notch = new NotchWindow(companion, settings, settingsPages);
+        companion.Confirm = notch.ConfirmAsync;
+        ForegroundTracker.Start();
+        PcAgent.Preload();
+
+        WhisperServer.Start(settings.Language);
+        _ = OllamaServer.EnsureAsync(settings, t => app.Dispatcher.BeginInvoke(() => Say(t)));
+
+        var game = new GameMode(settings);
+        game.Changed += on => Say(on
+            ? "Game mode: Clicky is resting so your game runs smoothly."
+            : "Game mode off: Clicky is waking up (give it a few seconds).");
+        game.Start();
+        // Panel button: ON forces game mode; OFF turns it off and stops automatic detection, so it can't flip by itself.
+        notch.GameToggle = on => { if (!on) { settings.AutoGameMode = false; settings.Save(); } game.SetManual(on); };
+        game.Changed += on => notch.SetGameIndicator(on);
+        notch.SetGameIndicator(game.Active);
+
+        bool talking = false;
+        var lastSpoke = DateTime.MinValue;
+        var wake = new WakeWord(settings,
+            () =>
+            {
+                // Don't listen while Clicky talks or for a moment afterwards, or it hears its own voice from the speakers.
+                if (companion.IsSpeaking) lastSpoke = DateTime.UtcNow;
+                return game.Active || talking || companion.IsBusy || (DateTime.UtcNow - lastSpoke).TotalMilliseconds < 1800;
+            },
+            cmd => app.Dispatcher.InvokeAsync(() => companion.AskAsync(cmd)).Task.Unwrap(),
+            t => Say(t));
+        wake.Awake = on => app.Dispatcher.BeginInvoke(() =>
+        {
+            overlay.SetListening(on);
+            notch.SetListening(on);
+        });
+        wake.Prompted = () => app.Dispatcher.BeginInvoke(() => companion.Announce("I'm listening."));
+        settingsPages.wakeToggle = on => { if (on) wake.Start(); else wake.Stop(); };
+        game.Changed += on => { if (on) wake.Stop(); else wake.Start(); };
+
+        void StartTalk()
+        {
+            if (game.Active) { Say("Clicky is resting for your game. Right-click the tray icon > Game mode to wake it."); return; }
+            companion.StopSpeaking();
+            recorder.Device = settings.MicDevice;
+            if (recorder.Start())
+            {
+                talking = true;
+                overlay.SetListening(true);
+                notch.SetListening(true);
+                Say("Listening...");
+            }
+            else Say("No microphone found.");
+        }
+
+        async void StopTalk()
+        {
+            overlay.SetListening(false);
+            notch.SetListening(false);
+            talking = false;
+            bool dictate = hook.Dictating;
+            var pcm = recorder.Stop();
+            if (game.Active) return;
+            Say(dictate ? "Transcribing to type..." : "Transcribing...");
+            string text;
+            try { text = await Transcriber.TranscribeAsync(pcm); }
+            catch (Exception ex) { Say("Speech error: " + ex.Message); return; }
+            if (string.IsNullOrWhiteSpace(text)) { Say("Didn't catch that."); return; }
+            if (dictate)
+            {
+                // Dictation: the words go straight into whatever field you were typing in.
+                await Task.Run(() => SystemTools.PasteText(text.Trim()));
+                Say("Typed: " + text.Trim());
+                return;
+            }
+            await companion.AskAsync(text);
+        }
+
+        hook.PttDown += StartTalk;
+        hook.PttUp += StopTalk;
+        hook.DoubleTapCtrl += () => app.Dispatcher.BeginInvoke(() => notch.ShowChatInput());
+        JobManager.StartScheduler(settings);
+        Assistant.StartTimer();
+        BrowserBridge.Start(settings);
+        notch.TalkStart += StartTalk;
+        notch.TalkStop += StopTalk;
+        hook.Start();
+        if (!game.Active) wake.Start();
+
+        var menu = new ContextMenuStrip();
+        menu.Items.Add("Settings", null, (_, _) => notch.ShowSettings());
+        var gameItem = new ToolStripMenuItem("Game mode (pause Clicky)") { CheckOnClick = true };
+        gameItem.Click += (_, _) => game.SetManual(gameItem.Checked);
+        menu.Items.Add(gameItem);
+        menu.Items.Add("Quit", null, (_, _) => app.Shutdown());
+        Icon trayIcon;
+        try { trayIcon = Icon.ExtractAssociatedIcon(Environment.ProcessPath!) ?? SystemIcons.Information; }
+        catch { trayIcon = SystemIcons.Information; }
+        using var tray = new NotifyIcon { Icon = trayIcon, Text = "Clicky Local", Visible = true, ContextMenuStrip = menu };
+        tray.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) notch.Expand(); };
+
+        overlay.Show();
+        notch.Show();
+        Say(settings.WakeWord ? "Say \"Hey Clicky\" and ask me anything." : WhisperServer.ModelPath != null
+            ? $"Hold {settings.HotkeyLabel} and ask about your screen."
+            : $"Hold {settings.HotkeyLabel} and ask about your screen (Windows speech).");
+        app.Run();
+        tray.Visible = false;
+        wake.Stop();
+        WhisperServer.Stop();
+        OllamaServer.Stop();
+        Extras.Shutdown();
+        JobManager.StopAll();
+        Assistant.StopTimer();
+        BrowserBridge.Stop();
+    }
+
+    // Developer check: "ClickyLocal.exe --selftest-job <topic>" runs one research job without the interface and writes the outcome to selftest.txt.
+    static void SelfTestJob(string topic)
+    {
+        var settings = Settings.Load();
+        settings.Provider = "local"; // for this check only; nothing is saved
+        var outFile = System.IO.Path.Combine(Settings.Folder, "selftest.txt");
+        try
+        {
+            if (topic.StartsWith("ask:"))
+            {
+                // Runs one request through the normal tool-using agent (foreground settings) and records the answer.
+                var agent = new PcAgent(settings, new LocalVisionClient(settings));
+                var reply = agent.RunAsync(topic[4..], _ => Task.FromResult(true), _ => { }).GetAwaiter().GetResult();
+                System.IO.File.WriteAllText(outFile, reply);
+                return;
+            }
+            if (topic == "bridge-live")
+            {
+                // Against the real Chrome extension: only harmless actions (tab count, a Google search, reading example.com).
+                BrowserBridge.Start(settings);
+                var sbl = new System.Text.StringBuilder();
+                var waitLive = DateTime.Now.AddSeconds(40);
+                while (!BrowserBridge.Connected && DateTime.Now < waitLive) Thread.Sleep(300);
+                sbl.AppendLine("connected: " + BrowserBridge.Connected + " version=" + BrowserBridge.Version);
+                if (BrowserBridge.Connected)
+                {
+                    var tabs = BrowserBridge.CallAsync("tabs").GetAwaiter().GetResult() as System.Text.Json.Nodes.JsonArray;
+                    sbl.AppendLine("open tabs: " + tabs?.Count);
+                    sbl.AppendLine("SEARCH: " + BrowserTools.SearchAsync("capital of France").GetAwaiter().GetResult());
+                    sbl.AppendLine("READ: " + BrowserTools.ReadAsync("https://example.com", settings, _ => Task.FromResult(false)).GetAwaiter().GetResult());
+                }
+                System.IO.File.WriteAllText(outFile, sbl.ToString());
+                BrowserBridge.Stop();
+                return;
+            }
+            if (topic == "bridge-hold")
+            {
+                // Keeps the bridge open for a while and reports whether anything ever got through.
+                BrowserBridge.AllowMissingOriginForTest = true;
+                bool everConnected = false;
+                BrowserBridge.StatusChanged += () => { if (BrowserBridge.Connected) everConnected = true; };
+                BrowserBridge.Start(settings);
+                Thread.Sleep(14000);
+                System.IO.File.WriteAllText(outFile, "ever connected: " + everConnected);
+                BrowserBridge.Stop();
+                return;
+            }
+            if (topic == "bridge")
+            {
+                // Waits for a test client to connect as the extension, then runs every browser tool once.
+                BrowserBridge.AllowMissingOriginForTest = true;
+                BrowserBridge.Start(settings);
+                var sb = new System.Text.StringBuilder();
+                var waitUntil = DateTime.Now.AddSeconds(45);
+                while (!BrowserBridge.Connected && DateTime.Now < waitUntil) Thread.Sleep(200);
+                sb.AppendLine("connected: " + BrowserBridge.Connected + " version=" + BrowserBridge.Version);
+                if (BrowserBridge.Connected)
+                {
+                    Func<string, Task<bool>> yes = what => { sb.AppendLine("  [asked] " + what); return Task.FromResult(true); };
+                    sb.AppendLine("TABS: " + BrowserTools.TabsAsync().GetAwaiter().GetResult());
+                    sb.AppendLine("SEARCH: " + BrowserTools.SearchAsync("capital of France").GetAwaiter().GetResult());
+                    sb.AppendLine("READ: " + BrowserTools.ReadAsync(null, settings, yes).GetAwaiter().GetResult());
+                    sb.AppendLine("CLICK safe: " + BrowserTools.ClickAsync("More information", yes).GetAwaiter().GetResult());
+                    sb.AppendLine("CLICK risky: " + BrowserTools.ClickAsync("Send", yes).GetAwaiter().GetResult());
+                    sb.AppendLine("TYPE search: " + BrowserTools.TypeAsync("search", "hello", true, yes).GetAwaiter().GetResult());
+                    sb.AppendLine("TYPE other: " + BrowserTools.TypeAsync("name", "Sam", false, yes).GetAwaiter().GetResult());
+                    sb.AppendLine("TYPE password: " + BrowserTools.TypeAsync("password", "hunter2", false, yes).GetAwaiter().GetResult());
+                    sb.AppendLine("OPEN long: " + BrowserTools.OpenAsync("https://example.com/?" + new string('a', 300), yes).GetAwaiter().GetResult());
+                }
+                System.IO.File.WriteAllText(outFile, sb.ToString());
+                BrowserBridge.Stop();
+                return;
+            }
+            if (topic == "--sched")
+            {
+                var sb = new System.Text.StringBuilder();
+                foreach (var phrase in new[] { "day at 8am", "morning", "evening", "weekday at 9:30", "monday at 7 pm", "2 hours", "30 minutes", "hour", "night", "friday", "banana" })
+                {
+                    var r = new Routine();
+                    bool ok = JobManager.TryParseWhen(phrase, r);
+                    sb.AppendLine($"{phrase,-18} -> {(ok ? r.When : "NOT PARSED")}");
+                }
+                System.IO.File.WriteAllText(outFile, sb.ToString());
+                return;
+            }
+            OllamaServer.EnsureAsync(settings, _ => { }).GetAwaiter().GetResult();
+            var job = JobManager.Start(settings, "Research: " + topic, "Research this topic and write a report: " + topic);
+            var until = DateTime.Now.AddMinutes(8);
+            while (job.Status == "running" && DateTime.Now < until) Thread.Sleep(1000);
+            System.IO.File.WriteAllText(outFile, $"status: {job.Status}\nprogress: {job.Progress}\nfile: {job.ArtifactPath}\n\n{job.Result}");
+        }
+        catch (Exception ex) { System.IO.File.WriteAllText(outFile, "error: " + ex); }
+    }
+}
