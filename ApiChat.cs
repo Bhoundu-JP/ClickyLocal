@@ -15,28 +15,28 @@ public static class ApiChat
 
     public static HttpRequestMessage BuildRequest(Settings s, JsonObject ollamaBody, bool stream)
     {
-        if (s.ApiKey.Length == 0) throw new InvalidOperationException(MissingKeyMessage);
+        if (!s.IsBuiltin && s.ApiKey.Length == 0) throw new InvalidOperationException(MissingKeyMessage);
         var body = new JsonObject
         {
-            ["model"] = s.ApiModel,
+            ["model"] = s.IsBuiltin ? "local" : s.ApiModel,
             ["messages"] = ConvertMessages(s, ollamaBody["messages"] as JsonArray ?? new JsonArray()),
             ["stream"] = stream
         };
         var opts = ollamaBody["options"] as JsonObject;
         if (opts?["temperature"] is JsonNode t) body["temperature"] = t.DeepClone();
         // Some online models "think" first and spend part of the limit on it, leaving an empty answer, so give them room.
-        if (opts?["num_predict"] is JsonNode n) body["max_tokens"] = Math.Max(n.GetValue<int>(), 1500);
-        if (s.ApiBaseUrl.Contains("openrouter", StringComparison.OrdinalIgnoreCase)) body["reasoning"] = new JsonObject { ["effort"] = "low" };
+        if (opts?["num_predict"] is JsonNode n) body["max_tokens"] = s.IsBuiltin ? n.GetValue<int>() : Math.Max(n.GetValue<int>(), 1500);
+        if (s.ApiBaseUrl.Contains("openrouter", StringComparison.OrdinalIgnoreCase)) body["reasoning"] = new JsonObject { ["enabled"] = false }; // answers 2 to 3 times faster; thinking was only slowing a spoken reply
         if (ollamaBody["tools"] is JsonNode tools) body["tools"] = tools.DeepClone();
 
         // Accept the address with or without "/chat/completions" on the end.
-        var baseUrl = s.ApiBaseUrl.Trim().TrimEnd('/');
+        var baseUrl = s.IsBuiltin ? $"http://127.0.0.1:{LlamaServer.Port}/v1" : s.ApiBaseUrl.Trim().TrimEnd('/');
         if (baseUrl.EndsWith("/chat/completions", StringComparison.OrdinalIgnoreCase)) baseUrl = baseUrl[..^"/chat/completions".Length];
         var req = new HttpRequestMessage(HttpMethod.Post, baseUrl + "/chat/completions")
         {
             Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json")
         };
-        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", s.ApiKey);
+        if (!s.IsBuiltin) req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", s.ApiKey);
         return req;
     }
 
@@ -86,7 +86,7 @@ public static class ApiChat
 
             if (role == "user" && m?["images"] is JsonArray images && images.Count > 0)
             {
-                if (s.ApiVision)
+                if (s.ApiVision || s.IsBuiltin)
                 {
                     var parts = new JsonArray { new JsonObject { ["type"] = "text", ["text"] = content } };
                     foreach (var img in images)

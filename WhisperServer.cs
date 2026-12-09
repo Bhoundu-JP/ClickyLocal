@@ -65,9 +65,27 @@ public static class WhisperServer
         try { proc?.Kill(true); } catch { }
     }
 
+    // A quiet microphone makes Whisper drop words. Raise the volume so the loudest part reaches about 70% (never more than 25 times).
+    static byte[] Normalize(byte[] pcm)
+    {
+        int n = pcm.Length / 2;
+        if (n == 0) return pcm;
+        int peak = 1;
+        for (int i = 0; i < n; i++) { int v = Math.Abs((short)(pcm[2 * i] | (pcm[2 * i + 1] << 8))); if (v > peak) peak = v; }
+        double gain = Math.Min(25.0, 0.7 * 32767 / peak);
+        if (gain < 1.2) return pcm;
+        var o = new byte[pcm.Length];
+        for (int i = 0; i < n; i++)
+        {
+            int v = (int)Math.Clamp((short)(pcm[2 * i] | (pcm[2 * i + 1] << 8)) * gain, -32768, 32767);
+            o[2 * i] = (byte)(v & 0xFF); o[2 * i + 1] = (byte)((v >> 8) & 0xFF);
+        }
+        return o;
+    }
+
     public static async Task<string> TranscribeAsync(byte[] pcm16kMono, string? prompt = null)
     {
-        var wav = ToWav(pcm16kMono);
+        var wav = ToWav(Normalize(pcm16kMono));
         for (int attempt = 0; attempt < 40; attempt++)
         {
             try
@@ -83,7 +101,7 @@ public static class WhisperServer
                 var json = await resp.Content.ReadAsStringAsync();
                 if (!resp.IsSuccessStatusCode) throw new InvalidOperationException($"Whisper error {(int)resp.StatusCode}: {json}");
                 var text = JsonNode.Parse(json)?["text"]?.GetValue<string>() ?? "";
-                return Regex.Replace(text, @"\[[^\]]*\]|\([^)]*\)", "").Trim();
+                return Vocab.Apply(Regex.Replace(text, @"\[[^\]]*\]|\([^)]*\)", "").Trim());
             }
             catch (HttpRequestException) when (attempt < 39) { await Task.Delay(500); }
         }

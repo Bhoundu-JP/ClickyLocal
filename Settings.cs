@@ -24,7 +24,7 @@ public sealed class Settings
     public string ExtraInstructions { get; set; } = "";
 
     // AI engine: "local" runs on this PC through Ollama, "api" calls any OpenAI-compatible service (NVIDIA by default).
-    public string Provider { get; set; } = "local";
+    public string Provider { get; set; } = "builtin";
     public string ApiBaseUrl { get; set; } = "https://integrate.api.nvidia.com/v1";
     public string ApiModel { get; set; } = "deepseek-ai/deepseek-v4.1-flash";
     // Send screenshots to the API model. Leave off for text-only models.
@@ -33,7 +33,14 @@ public sealed class Settings
     public string ApiKeyProtected { get; set; } = "";
 
     [JsonIgnore]
-    public bool UseApi => Provider == "api";
+    public bool UseApi => Provider == "api" || Provider == "builtin";
+
+    [JsonIgnore]
+    public bool IsBuiltin => Provider == "builtin";
+
+    // True only when questions leave this PC.
+    [JsonIgnore]
+    public bool IsOnline => Provider == "api";
 
     [JsonIgnore]
     public string ApiKey
@@ -52,7 +59,7 @@ public sealed class Settings
     }
 
     [JsonIgnore]
-    public string EngineLabel => UseApi ? "API" : "Local AI";
+    public string EngineLabel => IsBuiltin ? "Built-in AI" : UseApi ? "API" : "Ollama";
 
     // Chrome extension link: Clicky listens only on this PC, and the extension proves it knows the secret before anything is allowed.
     public bool BrowserEnabled { get; set; } = true;

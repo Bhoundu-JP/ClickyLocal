@@ -339,7 +339,7 @@ public sealed class SettingsPages
             memRows.Add(Row("Add a memory", null, addRow));
             host.Children.Add(Card(memRows.ToArray()));
             var uniBox = Box(s.UniversalMemoryPath, v => { s.UniversalMemoryPath = v.Trim(); Save(); }, 230);
-            var uniNote = s.UseApi
+            var uniNote = s.IsOnline
                 ? "Paused while the online API is selected, so your old chats never leave this PC."
                 : Extras.UniversalActive(s) ? "Found. Ask things like \"what did we do on Clicky last time?\"" : "Not found at this path.";
             host.Children.Add(Card(
@@ -576,8 +576,8 @@ public sealed class SettingsPages
         var page = NewPage("Run the AI on this PC, or switch to an online API.");
 
         // Engine: local (Ollama) or an OpenAI-compatible API.
-        var engineCombo = Combo(new[] { "Local AI", "API" }, s.UseApi ? "API" : "Local AI",
-            v => { if ((v == "API") != s.UseApi) _ = OllamaServer.SetProviderAsync(s, v == "API", _ => { }); }, 150);
+        var engineCombo = Combo(new[] { "Built-in AI", "Ollama", "API" }, s.IsBuiltin ? "Built-in AI" : s.Provider == "api" ? "API" : "Ollama",
+            v => { var p = v == "API" ? "api" : v == "Ollama" ? "local" : "builtin"; if (p != s.Provider) _ = OllamaServer.SetProviderAsync(s, p, _ => { }); }, 150);
         var keyBox = new PasswordBox { Width = 200, MinHeight = 32, Padding = new Thickness(8, 6, 8, 6), VerticalContentAlignment = VerticalAlignment.Center, Password = s.ApiKey };
         keyBox.PasswordChanged += (_, _) => { s.ApiKey = keyBox.Password; Save(); };
         var apiResult = T("", 11.5, tertiary);

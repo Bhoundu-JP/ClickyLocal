@@ -431,7 +431,7 @@ public static class Extras
 
     // Off while the online API is in use, so old conversations never leave this PC by accident.
     public static bool UniversalActive(Settings s) =>
-        s.UniversalMemoryEnabled && !s.UseApi && File.Exists(Path.Combine(s.UniversalMemoryPath, "sync", "recall.mjs"));
+        s.UniversalMemoryEnabled && !s.IsOnline && File.Exists(Path.Combine(s.UniversalMemoryPath, "sync", "recall.mjs"));
 
     static string NodeExe()
     {

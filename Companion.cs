@@ -22,8 +22,57 @@ public sealed class Companion
     PiperTts? piper;
     bool busy;
     public bool IsBusy => busy;
+    // Questions about where something is must reach the pointer (the cursor buddy), not a plain text fact.
+    static readonly Regex LocateRx = new(@"\b(where|point|pointing|cursor|crosser|show me where|which one|locate)\b", RegexOptions.IgnoreCase);
+
+    void DirectLog(string q, string source, string reply)
+    {
+        try { if (settings.DebugLog) File.AppendAllText(LogPath, $"{DateTime.Now:T} q={q}\n  source={source} reply={reply}\n"); } catch { }
+    }
+    static readonly Regex PcInfoRx = new(@"\b(battery|charge|charging|disk space|storage|hard (disk|drive)|free space|how much (ram|memory|space)|ram|memory usage|cpu|processor|uptime|how long.*(on|running))\b", RegexOptions.IgnoreCase);
+
+    // Plain facts about the PC are read straight from Windows, so they are instant and right on any AI engine.
+    static string? PcFact(string q)
+    {
+        if (!PcInfoRx.IsMatch(q)) return null;
+        var lines = SystemTools.PcInfo().Split(Environment.NewLine.ToCharArray(), StringSplitOptions.RemoveEmptyEntries).Select(l => l.Trim()).ToList();
+        string Find(string prefix) => lines.FirstOrDefault(l => l.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) ?? "";
+        var picked = new List<string>();
+        if (Regex.IsMatch(q, "battery|charg", RegexOptions.IgnoreCase)) picked.Add(Find("Battery"));
+        if (Regex.IsMatch(q, "disk|storage|drive|space", RegexOptions.IgnoreCase)) picked.AddRange(lines.Where(l => l.StartsWith("Drive ")));
+        if (Regex.IsMatch(q, @"\bram\b|memory", RegexOptions.IgnoreCase)) picked.Add(Find("Memory"));
+        if (Regex.IsMatch(q, "cpu|processor", RegexOptions.IgnoreCase)) picked.Add(Find("Processor"));
+        if (Regex.IsMatch(q, "uptime|how long", RegexOptions.IgnoreCase)) picked.Add(Find("On for"));
+        picked = picked.Where(p => p.Length > 0).ToList();
+        return picked.Count == 0 ? null : string.Join(". ", picked).Replace(":" + (char)92, ":") + ".";
+    }
+    static readonly Regex ScreenIntentRx = new(@"\b(screen|this|that|these|those|see|look|looking|showing|shows|window|tab|page|reading|here|error|button|click|where|displayed|picture|image|photo|read|cursor|app)\b", RegexOptions.IgnoreCase);
+    static readonly Regex FindRx = new(@"(find|locate|look for|search for|where is|where's|open|show|get)\b.*\b(files?|folders?|documents?|pdfs?|photos?|pictures?|videos?)\b|\b(file|folder) ?name\b|\bmy .+ (folder|file)\b", RegexOptions.IgnoreCase);
+    static readonly HashSet<string> FindStop = new(StringComparer.OrdinalIgnoreCase)
+    { "can","could","would","you","please","hey","hi","click","clicky","find","locate","search","for","look","where","is","where's","my","the","a","an","open","show","me","in","on","at","file","files","folder","folders","explorer","named","name","called","it","to","and","document","documents","pdf","photo","picture","video","get","of","from","i","want","need","that","this","there","with","windows" };
+
+    static string FindQuery(string q)
+    {
+        var words = Regex.Split(q, "[^A-Za-z0-9_'-]+").Where(w => w.Length > 0 && !FindStop.Contains(w)).ToList();
+        return string.Join(" ", words);
+    }
+    static readonly Regex OpenAppsRx = new("(which|what).*(apps?|windows?|programs?|applications?).*(open|running)|(apps?|windows?|programs?).*(open|running).*(now|currently|right now|desktop|screen|pc|computer)", RegexOptions.IgnoreCase);
+
+    // Speech fragments such as "uh" or "$7000." are not requests; Whisper makes them from coughs, music and half words.
+    static readonly string[] Fillers = { "uh", "um", "umm", "uhh", "hmm", "mm", "huh", "ah", "oh", "er", "eh", "hm", "mhm", "okay", "ok", "yeah", "yes", "no" };
+    public static bool Noise(string text)
+    {
+        var t = (text ?? "").Trim().Trim('.', ',', '!', '?', '-', ' ').ToLowerInvariant();
+        if (t.Length == 0) return true;
+        int letters = 0; foreach (var ch in t) if (char.IsLetter(ch)) letters++;
+        if (letters < 2) return true;                         // only digits or symbols
+        return Array.IndexOf(Fillers, t) >= 0;
+    }
 
     // Shows a line and says it aloud.
+    // Says a line aloud without opening the panel.
+    public void SpeakOnly(string text) => SpeakText(text);
+
     public void Announce(string text) { status(text); SpeakText(text); }
 
     // Uses the Windows voice for an utterance if Piper could not produce any audio, so Clicky is never silent.
@@ -358,6 +407,32 @@ public sealed class Companion
 
     public async Task AskAsync(string question)
     {
+        if (Noise(question)) { status("I didn't catch that. Say it again?"); return; }
+        if (!LocateRx.IsMatch(question) && PcFact(question) is { } fact) { DirectLog(question, "pc-fact", fact); status(fact); Exchange?.Invoke(question, fact); SpeakText(fact); return; }
+        // "Find the Bennett folder" is done directly: search the PC, open File Explorer on the match.
+        if (FindRx.IsMatch(question) && FindQuery(question).Length >= 2)
+        {
+            var fq = FindQuery(question);
+            status("Looking for " + fq + "...");
+            var hits = await Task.Run(() => FileFinder.Search(fq, null, s => s));
+            string fr;
+            if (hits.Count == 0) fr = "I searched your folders and drives but found nothing called " + fq + ".";
+            else
+            {
+                var best = hits[0];
+                FileFinder.ShowInExplorer(best);
+                bool openIt = question.Contains("open", StringComparison.OrdinalIgnoreCase) && System.IO.File.Exists(best) && !question.Contains("explorer", StringComparison.OrdinalIgnoreCase);
+                if (openIt) { try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(best) { UseShellExecute = true }); } catch { } }
+                fr = "Found " + System.IO.Path.GetFileName(best) + " in " + System.IO.Path.GetFileName(System.IO.Path.GetDirectoryName(best) ?? "") + ". I opened File Explorer on it." + (hits.Count > 1 ? " There are " + (hits.Count - 1) + " other matches." : "");
+            }
+            DirectLog(question, "find-file", fr); status(fr); Exchange?.Invoke(question, fr); SpeakText(fr); return;
+        }
+        // "Which apps are open?" is answered straight from Windows, so it is instant and always correct.
+        if (OpenAppsRx.IsMatch(question))
+        {
+            var openApps = WindowInfo.SpokenOpenApps();
+            if (openApps.Length > 0) { DirectLog(question, "open-apps", openApps); status(openApps); Exchange?.Invoke(question, openApps); SpeakText(openApps); return; }
+        }
         if (busy || string.IsNullOrWhiteSpace(question)) return;
         busy = true;
         try
@@ -379,7 +454,7 @@ public sealed class Companion
                 SpeakText(jobReply);
                 return;
             }
-            if ((settings.PcControl && PcAgent.LooksLikeAction(question)) || Extras.WantsPlugin(settings, question))
+            if ((settings.PcControl && !LocateRx.IsMatch(question) && PcAgent.LooksLikeAction(question)) || Extras.WantsPlugin(settings, question))
             {
                 await RunAgentAsync(question);
                 return;
@@ -450,7 +525,9 @@ public sealed class Companion
                 if (piper != null) piper.SpeakQueued(ForSpeech(clean));
                 else tts.SpeakAsync(ForSpeech(clean));
             }
-            var reply = await claude.AskAsync(question, source.StartsWith("ui") ? new List<Shot>() : shots, hint, OnSentence);
+            // The small built-in model gets confused by a screenshot nobody asked about, so it only sees one when the question is about the screen.
+            bool skipShots = source.StartsWith("ui") || (settings.IsBuiltin && !ScreenIntentRx.IsMatch(question));
+            var reply = await claude.AskAsync(question, skipShots ? new List<Shot>() : shots, hint, OnSentence);
             var (spoken, _) = LocalVisionClient.Parse(reply);
             if (string.IsNullOrWhiteSpace(spoken)) spoken = settings.Provider == "api" ? "The online AI model sent back nothing (it may be busy or rate-limited). Try again, or switch to Local AI from the engine menu." : "The AI sent back nothing. Please try again.";
             status(spoken);

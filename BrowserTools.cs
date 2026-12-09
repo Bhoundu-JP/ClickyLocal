@@ -47,7 +47,7 @@ public static class BrowserTools
     public static async Task<string> ReadAsync(string? url, Settings s, Func<string, Task<bool>> allow)
     {
         // With the online AI selected, a page from the user's signed-in Chrome would leave the PC, so ask first.
-        if (s.UseApi && !await allow("Send the text of this Chrome page to the online AI so it can read it?")) return "The user didn't allow reading the page.";
+        if (s.IsOnline && !await allow("Send the text of this Chrome page to the online AI so it can read it?")) return "The user didn't allow reading the page.";
         try
         {
             var args = new JsonObject();

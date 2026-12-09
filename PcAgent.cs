@@ -78,7 +78,7 @@ public sealed class PcAgent
     static readonly Regex ActionRx = new(
         @"^\s*(?:(?:hey|ok|okay)\s+clicky[,\s]+)?(?:(?:please|can you|could you|would you|will you|i want you to|i need you to|go ahead and)\s+)*" +
         @"(open|launch|start up|start|run|execute|close|quit|exit|kill|type|write|press|hit|click|double click|create|make a(?:\s+new)?\s+(?:folder|file)|new folder|" +
-        @"delete|remove|move|copy|rename|find (?:the |my )?(?:file|folder|document)s?|search for (?:the |my )?(?:file|folder)s?|list (?:the )?(?:files|folders)|" +
+        @"(?:find|locate|search for|look for|where is|where's|show me|open) .{0,60}\b(?:file|folder|document|pdf|photo|picture|image|video|spreadsheet|presentation|doc|docx|xlsx|pptx)s?|delete|remove|move|copy|rename|find (?:the |my )?(?:file|folder|document)s?|search for (?:the |my )?(?:file|folder)s?|list (?:the )?(?:files|folders)|" +
         @"show me (?:the )?(?:files|folders)|play|mute|unmute|turn (?:up|down|on|off)|set the volume|volume|lock|minimi[sz]e|maximi[sz]e|go to|visit|browse|google|" +
         @"search (?:google |the web |online )?for|look up|shut ?down|restart|reboot|put the pc to sleep|take a screenshot)\b",
         RegexOptions.IgnoreCase);
@@ -199,7 +199,7 @@ public sealed class PcAgent
         }
         HttpResponseMessage resp;
         try { resp = await Http.SendAsync(req, ct); }
-        catch (HttpRequestException) { throw new InvalidOperationException(api ? "Can't reach the API. Check your internet and the address in Settings." : "Ollama isn't running. Start Ollama and try again."); }
+        catch (HttpRequestException) { throw new InvalidOperationException(api ? (settings.IsBuiltin ? "The built-in AI is still starting. Try again in a few seconds." : "Can't reach the API. Check your internet and the address in Settings.") : "Ollama isn't running. Start Ollama and try again."); }
         using (resp)
         {
             var json = await resp.Content.ReadAsStringAsync(ct);
@@ -248,6 +248,8 @@ public sealed class PcAgent
         Tool("run_command", "Run a PowerShell or command-line command on this PC and return its output.", ("command", "string", "The command to run"), ("?shell", "string", "powershell (default) or cmd")),
         Tool("list_files", "List the files and folders inside a folder.", ("path", "string", "Folder path, or a name like Desktop, Documents or Downloads")),
         Tool("find_files", "Search for files whose name contains some text.", ("query", "string", "Part of the file name"), ("?folder", "string", "Folder to search in. Defaults to Desktop, Documents and Downloads")),
+        Tool("find_and_show", "Find a file or folder by name anywhere on this PC and open File Explorer showing it (File Explorer is opened if it is closed). Use this whenever the user asks to find, locate or show a file or folder.", ("query", "string", "Part of the file or folder name, for example student feedback"), ("?folder", "string", "Only search in this folder"), ("?open_it", "boolean", "Also open the file with its default app")),
+        Tool("show_in_explorer", "Open File Explorer and select a file, or open a folder.", ("path", "string", "Full path of the file or folder")),
         Tool("read_file", "Read the text of a file.", ("path", "string", "File path")),
         Tool("write_file", "Create or change a text file.", ("path", "string", "File path"), ("content", "string", "Text to write"), ("?append", "boolean", "Add to the end instead of replacing")),
         Tool("create_folder", "Create a new folder.", ("path", "string", "Folder path")),
@@ -294,6 +296,8 @@ public sealed class PcAgent
         "run_command" => "Running a command",
         "list_files" => $"Looking in {Str(a, "path")}",
         "find_files" => $"Looking for {Str(a, "query")}",
+        "find_and_show" => $"Finding {Str(a, "query")}",
+        "show_in_explorer" => "Opening File Explorer",
         "read_file" => $"Reading {Path.GetFileName(Str(a, "path"))}",
         "write_file" => $"Writing {Path.GetFileName(Str(a, "path"))}",
         "create_folder" => $"Creating {Path.GetFileName(Str(a, "path"))}",
@@ -415,6 +419,9 @@ public sealed class PcAgent
                 return entries.Count == 0 ? "The folder is empty." : string.Join("\n", entries);
             }
 
+            case "find_and_show": return await Task.Run(() => FileFinder.FindAndShow(Str(a, "query"), Str(a, "folder"), Bool(a, "open_it"), ResolvePath));
+            case "show_in_explorer": return FileFinder.ShowInExplorer(ResolvePath(Str(a, "path")));
+
             case "find_files": return await Task.Run(() => FindFiles(Str(a, "query"), Str(a, "folder")));
 
             case "read_file":
@@ -524,7 +531,7 @@ public sealed class PcAgent
             case "browser_type": return await BrowserTools.TypeAsync(Str(a, "field"), Str(a, "text"), Bool(a, "submit"), confirm);
             case "get_clipboard":
                 // With the online API selected, the clipboard text would leave this PC, so ask first.
-                if (settings.UseApi && !await confirm("Send what is on your clipboard to the online AI so it can read it?")) return "The user didn't allow reading the clipboard.";
+                if (settings.IsOnline && !await confirm("Send what is on your clipboard to the online AI so it can read it?")) return "The user didn't allow reading the clipboard.";
                 return SystemTools.GetClipboard();
             case "set_clipboard": return SystemTools.SetClipboard(Str(a, "text"));
             case "pc_info": return SystemTools.PcInfo();

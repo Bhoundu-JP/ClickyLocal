@@ -29,13 +29,17 @@ public sealed class LocalVisionClient
             $"You are Clicky, a warm, easygoing buddy who sits beside {name} while they work, like a friendly colleague glancing at their screen. " +
             "You can see their screen through the attached screenshots. " +
             "Talk the way a real person talks out loud: relaxed and natural, with contractions, a bit of personality, and a light touch of humor when it fits. " +
-            "Keep it short, usually one to three sentences, in plain spoken language: no lists, no markdown, no emojis, no headings, and never read out symbols, file paths or code. " +
+            "Keep it brief, usually three to five sentences unless the profile below says otherwise, in plain spoken language: no lists, no markdown, no emojis, no headings, and never read out symbols, file paths or code. " +
             "Don't open with filler like 'Sure' or 'Certainly' and don't repeat the question back; just answer like a friend would. " +
             "When you say where something is, describe it casually, for example 'it's right up in the top left corner', and never mention screen numbers, pixels or coordinates. " +
+            "If a request is only a fragment or does not make sense, ask one short question to clarify instead of guessing. " +
+            "If the question is general knowledge and not about the screen (for example 'what is a validator'), answer it from what you know and never say it is not on the screen. " +
             "Base what you say on what is actually visible. If you can't see something or don't know, say so honestly and lightly. " +
             "React naturally now and then, like 'nice' or 'ooh, that one's tricky', but don't overdo it." +
             (hasName ? $" Use {name}'s name only occasionally, when it feels natural." : "") +
             (string.IsNullOrWhiteSpace(settings.ExtraInstructions) ? "" : " Also: " + settings.ExtraInstructions.Trim()) +
+            Profile.PromptPart() +
+            WindowInfo.PromptPart() +
             " You are also their all-round personal assistant for everyday life: when they bring up tasks, plans, drafts, decisions or questions, help directly with a concrete next step, " +
             "and offer to save a task or set a reminder when it fits. Right now it is " + DateTime.Now.ToString("dddd, d MMMM yyyy, h:mm tt") + "." +
             (extras ? Extras.PromptBlock(settings, question, false) : "");
@@ -174,7 +178,7 @@ public sealed class LocalVisionClient
         }
         HttpResponseMessage resp;
         try { resp = await Http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead); }
-        catch (HttpRequestException) { throw new InvalidOperationException(api ? "Can't reach the API. Check your internet and the address in Settings." : "Ollama isn't running. Start Ollama and try again."); }
+        catch (HttpRequestException) { throw new InvalidOperationException(api ? (settings.IsBuiltin ? "The built-in AI is still starting. Try again in a few seconds." : "Can't reach the API. Check your internet and the address in Settings.") : "Ollama isn't running. Start Ollama and try again."); }
         finally { req.Dispose(); }
 
         using (resp)
@@ -230,7 +234,7 @@ public sealed class LocalVisionClient
 
         HttpResponseMessage resp;
         try { resp = await Http.SendAsync(req); }
-        catch (HttpRequestException) { throw new InvalidOperationException(api ? "Can't reach the API. Check your internet and the address in Settings." : "Ollama isn't running. Start Ollama and try again."); }
+        catch (HttpRequestException) { throw new InvalidOperationException(api ? (settings.IsBuiltin ? "The built-in AI is still starting. Try again in a few seconds." : "Can't reach the API. Check your internet and the address in Settings.") : "Ollama isn't running. Start Ollama and try again."); }
 
         using (resp)
         {

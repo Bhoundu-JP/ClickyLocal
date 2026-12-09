@@ -38,7 +38,9 @@ public static class UiLocator
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindow(string cls, string? title);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string? title);
 
-    public static bool HasIntent(string question) => Intent.IsMatch(question);
+    // Questions about the whole screen or the list of open apps are not "find this button" requests.
+    static readonly Regex Overview = new("(what|which).*(are open|is open|open on|open in|running|on (my|the) (screen|desktop))|what.?s? (is )?on (my|the) (screen|desktop)", RegexOptions.IgnoreCase);
+    public static bool HasIntent(string question) => Intent.IsMatch(question) && !Overview.IsMatch(question);
 
     static readonly Regex Landmark = new(@"\b(?:near|next to|beside|close to|around|like|such as)\b.*?(?=\b(?:locate|find|show|point|click|open|where)\b)", RegexOptions.IgnoreCase | RegexOptions.Singleline);
 
@@ -145,7 +147,7 @@ public static class UiLocator
         {
             var words = Regex.Matches(it.Name.ToLowerInvariant(), @"[a-z0-9]+").Select(m => m.Value).ToList();
             if (!tokens.All(t => words.Any(w => t.Length <= 3 ? w == t : w.StartsWith(t)))) continue;
-            if (it.Name.Length > 30 && words.Count - tokens.Count > 2) continue;
+            if (it.Name.Length > 30 && words.Count - tokens.Count > 2 && !(it.R.Width <= 140 && it.R.Height <= 60)) continue; // long names are chat text, unless the control is a small button
             double score = 100
                 - Math.Max(0, it.Name.Length - tokens.Sum(t => t.Length)) * 0.8
                 - Math.Min(10, it.R.Width * it.R.Height / 100000.0);

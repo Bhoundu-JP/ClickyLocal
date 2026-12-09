@@ -6,3 +6,4 @@ dist/
 _history/
 *.log
 config.json
+bundle/

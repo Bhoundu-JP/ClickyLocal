@@ -45,6 +45,7 @@ public static class BrowserBridge
         try
         {
             var src = Path.Combine(AppContext.BaseDirectory, "extension");
+            if (!Directory.Exists(src)) src = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ClickyLocal", "extension-src"); // unpacked from the exe
             Directory.CreateDirectory(ExtensionFolder);
             if (Directory.Exists(src))
                 foreach (var f in Directory.GetFiles(src, "*", SearchOption.AllDirectories))

@@ -24,6 +24,8 @@ public sealed class WakeWord : IDisposable
     DateTime awaitUntil = DateTime.MinValue;   // after a bare "Hey Clicky", the next phrase is the request
     volatile bool working;
     double peak; int frames;
+    long lastFrameTicks = Environment.TickCount64; int zeroWindows; double windowPeak;
+    System.Threading.Timer? health;
     static void Log(string s) { try { File.AppendAllText(Path.Combine(Settings.Folder, "wake.log"), $"{DateTime.Now:T} {s}" + Environment.NewLine); } catch { } }
 
     const int FrameMs = 50;
@@ -34,6 +36,8 @@ public sealed class WakeWord : IDisposable
 
     static readonly Regex BareRx = new(@"^\W*(?:clicky|clickey|clicki|clickie)\W*", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
+    static readonly Regex Junk = new("watching|subscribe|next video|next time|like and share|^thank you[.! ]*$|^thanks[.! ]*$|^you[.! ]*$|^bye[.! ]*$|^okay[.! ]*$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
     public WakeWord(Settings s, Func<bool> blocked, Func<string, Task> onCommand, Action<string> status)
     {
         settings = s; this.blocked = blocked; this.onCommand = onCommand; this.status = status;
@@ -42,7 +46,7 @@ public sealed class WakeWord : IDisposable
     // True when Clicky has heard its name (show and sound the "I'm listening" cue); false when that moment is over.
     public Action<bool>? Awake;
     // Raised after a bare "Hey Clicky" so Clicky can say it is listening.
-    public Action? Prompted;
+    public Action<string>? Speak;
 
     public bool Running => wave != null;
 
@@ -60,13 +64,36 @@ public sealed class WakeWord : IDisposable
             };
             wave.DataAvailable += (_, e) => OnFrame(e.Buffer, e.BytesRecorded);
             wave.StartRecording();
+            health ??= new System.Threading.Timer(_ => CheckHealth(), null, 6000, 6000);
             Log("listening on device " + wave.DeviceNumber + " of " + WaveInEvent.DeviceCount);
         }
         catch (Exception ex) { Log("start failed: " + ex.Message); wave?.Dispose(); wave = null; }
     }
 
-    public void Stop()
+    // After sleep, a device change or another app taking the microphone, Windows can leave the stream dead (no data, or only digital silence).
+    // If that lasts a few seconds, open the microphone again.
+    void CheckHealth()
     {
+        try
+        {
+            if (wave == null) return;
+            bool stalled = Environment.TickCount64 - lastFrameTicks > 4000;
+            bool silent = windowPeak == 0;
+            windowPeak = 0;
+            zeroWindows = silent ? zeroWindows + 1 : 0;
+            if (stalled || zeroWindows >= 2)
+            {
+                Log(stalled ? "microphone stream stalled: reopening" : "microphone gave only silence: reopening");
+                zeroWindows = 0;
+                Stop(false); Start();
+            }
+        }
+        catch { }
+    }
+
+    public void Stop(bool endSession = true)
+    {
+        if (endSession) EndSession();
         try { wave?.StopRecording(); } catch { }
         wave?.Dispose(); wave = null;
         phrase.Clear(); preRoll.Clear(); inSpeech = false; loudRun = quietRun = 0;
@@ -86,7 +113,8 @@ public sealed class WakeWord : IDisposable
     {
         if (n <= 0) return;
         var frame = new byte[n]; Array.Copy(buf, frame, n);
-        double r0 = Rms(frame, n); peak = Math.Max(peak, r0);
+        double r0 = Rms(frame, n);
+        if (sessionActive) Level?.Invoke(blocked() || working ? 0 : r0); peak = Math.Max(peak, r0); windowPeak = Math.Max(windowPeak, r0); lastFrameTicks = Environment.TickCount64;
         if (++frames >= 40) { Log($"level peak={peak:0.0000} noise={noise:0.0000} thr={Math.Max(0.005, noise * 5):0.0000} blocked={blocked()} working={working}"); peak = 0; frames = 0; }
         if (blocked() || working) { phrase.Clear(); preRoll.Clear(); inSpeech = false; loudRun = quietRun = 0; return; }
 
@@ -99,7 +127,7 @@ public sealed class WakeWord : IDisposable
         if (!inSpeech)
         {
             preRoll.Enqueue(frame);
-            while (preRoll.Count > 6) preRoll.Dequeue();
+            while (preRoll.Count > 10) preRoll.Dequeue();
             loudRun = loud ? loudRun + 1 : 0;
             if (loudRun >= 3)
             {
@@ -113,7 +141,9 @@ public sealed class WakeWord : IDisposable
         phrase.AddRange(frame);
         quietRun = loud ? 0 : quietRun + 1;
         int maxBytes = 20 * 16000 * 2;
-        if (quietRun >= 14 || phrase.Count > maxBytes) // ~0.7 s of quiet ends the phrase
+        // About 1 s of quiet ends a phrase (1.4 s while waiting for your request, so a thinking pause does not cut the sentence).
+        int endFrames = sessionActive ? 28 : 20;
+        if (quietRun >= endFrames || phrase.Count > maxBytes)
         {
             var data = phrase.ToArray();
             phrase.Clear(); inSpeech = false; loudRun = quietRun = 0;
@@ -122,37 +152,71 @@ public sealed class WakeWord : IDisposable
         }
     }
 
+    // A conversation: after "Hey Clicky", everything you say is a request until you stop, say goodbye, or 45 quiet seconds pass.
+    const int SessionSeconds = 45;
+    // Gives Whisper the kind of requests to expect, so the first word is not lost or garbled.
+    const string SessionHint = "Where is the battery icon? What's my battery percentage? Open Spotify. Find the folder. Where is the Start button?";
+    volatile bool sessionActive;
+    public bool InSession => sessionActive;
+    public Action<double>? Level;
+    static readonly Regex EndRx = new("^(thanks?,? )?(that.?s all|goodbye|bye bye|stop listening|go to sleep|never ?mind|that will be all|that.?s it)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    System.Threading.Timer? sessionTimer;
+
+    void StartSession()
+    {
+        awaitUntil = DateTime.Now.AddSeconds(SessionSeconds);
+        if (!sessionActive) { sessionActive = true; Awake?.Invoke(true); }
+        sessionTimer ??= new System.Threading.Timer(_ => SessionTick(), null, 1000, 1000);
+    }
+
+    void EndSession()
+    {
+        awaitUntil = DateTime.MinValue;
+        if (sessionActive) { sessionActive = false; Awake?.Invoke(false); }
+    }
+
+    void SessionTick()
+    {
+        try
+        {
+            if (!sessionActive) return;
+            // Never expire while Clicky is thinking or speaking.
+            if (blocked() || working) awaitUntil = DateTime.Now.AddSeconds(SessionSeconds);
+            else if (DateTime.Now >= awaitUntil) EndSession();
+        }
+        catch { }
+    }
+
     async Task Handle(byte[] pcm)
     {
         try
         {
-            bool waiting = DateTime.Now < awaitUntil;
-            // A long phrase can't be just the wake phrase; a short one is checked cheaply first.
+            bool waiting = sessionActive;
             // Short phrases are most likely just the name, so give Whisper the spelling; longer ones are transcribed plainly.
-            string text = await WhisperServer.TranscribeAsync(pcm, !waiting && pcm.Length < 32000 * 22 / 10 ? "Hey Clicky." : null);
+            string text = await WhisperServer.TranscribeAsync(pcm, waiting ? SessionHint : (pcm.Length < 32000 * 22 / 10 ? "Hey Clicky." : null));
             Log($"heard ({pcm.Length / 32000.0:0.0}s): {text}");
             if (string.IsNullOrWhiteSpace(text)) return;
             text = text.Trim();
+            // Whisper invents these phrases from silence and noise. They are never requests.
+            if (text.Contains("Open Spotify. Find the folder")) { Log("ignored (hint echo)"); return; }
+            if (Junk.IsMatch(text)) { Log("ignored (noise): " + text); return; }
             var m = WakeRx.Match(text);
             if (!m.Success) m = BareRx.Match(text);
             if (m.Success && m.Index <= 12)
             {
                 string rest = text[(m.Index + m.Length)..].Trim(' ', ',', '.', '!', '?');
-                awaitUntil = DateTime.MinValue;
-                Awake?.Invoke(true);
-                if (rest.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length >= 2) { Awake?.Invoke(false); await onCommand(rest); return; }
-                var until = DateTime.Now.AddSeconds(12);
-                awaitUntil = until;
-                Prompted?.Invoke();
-                _ = Task.Delay(12200).ContinueWith(_ => { if (awaitUntil == until) { awaitUntil = DateTime.MinValue; Awake?.Invoke(false); } });
+                StartSession();
+                if (rest.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length >= 2) await onCommand(rest);
+                else Speak?.Invoke("I'm listening.");
+                if (sessionActive) awaitUntil = DateTime.Now.AddSeconds(SessionSeconds);
                 return;
             }
-            if (waiting)
-            {
-                awaitUntil = DateTime.MinValue;
-                Awake?.Invoke(false);
-                await onCommand(text);
-            }
+            if (!waiting) return;
+            if (EndRx.IsMatch(text)) { EndSession(); Speak?.Invoke("Okay, I'll stop listening."); return; }
+            if (Companion.Noise(text)) return;
+            awaitUntil = DateTime.Now.AddSeconds(SessionSeconds);
+            await onCommand(text);
+            if (sessionActive) awaitUntil = DateTime.Now.AddSeconds(SessionSeconds);
         }
         catch (Exception ex) { Log("error: " + ex.Message); }
         finally { working = false; }

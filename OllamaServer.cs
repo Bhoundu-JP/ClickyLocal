@@ -40,17 +40,19 @@ public static class OllamaServer
     // going back to local starts Ollama again if needed and loads the model.
     public static event Action? EngineChanged;
 
-    public static async Task SetProviderAsync(Settings s, bool api, Action<string> status)
+    public static async Task SetProviderAsync(Settings s, string provider, Action<string> status)
     {
-        s.Provider = api ? "api" : "local";
+        s.Provider = provider;
         s.Save();
         EngineChanged?.Invoke();
-        if (api) await UnloadAsync(s);
-        else await EnsureAsync(s, status);
+        await UnloadAsync(s, keepBuiltin: true);
+        if (provider != "api") await EnsureAsync(s, status);
+        if (provider != "builtin") LlamaServer.Stop();
     }
 
     public static async Task EnsureAsync(Settings s, Action<string> status)
     {
+        if (s.IsBuiltin) { await LlamaServer.EnsureAsync(status); return; }
         if (s.UseApi) return;
         try
         {
@@ -99,8 +101,9 @@ public static class OllamaServer
     }
 
     // Frees the model's memory (GPU and RAM) right away; if Clicky started Ollama, shuts it down completely.
-    public static async Task UnloadAsync(Settings s)
+    public static async Task UnloadAsync(Settings s, bool keepBuiltin = false)
     {
+        if (!keepBuiltin) LlamaServer.Stop();
         try
         {
             var body = new JsonObject { ["model"] = s.Model, ["keep_alive"] = 0 }.ToJsonString();

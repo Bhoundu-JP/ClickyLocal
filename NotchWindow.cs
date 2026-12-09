@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System;
 using System.Threading.Tasks;
 using System.Windows;
@@ -25,6 +26,69 @@ public sealed class NotchWindow : Window
     readonly Companion companion;
     Border pauseButton = null!;
     Border gameButton = null!;
+    Ellipse glowEllipse = null!;
+    StackPanel waveRow = null!;
+    readonly List<Border> waveDots = new();
+    readonly double[] waveLevels = new double[32];
+    bool sessionOn;
+
+    // A conversation with Clicky is open ("Hey Clicky" was said). Only the notch reacts: a bright purple studio-light glow that pulses with your voice.
+    DropShadowEffect? studioLight;
+    System.Windows.Media.Effects.Effect? normalShellEffect;
+    public void SetSession(bool on) => Dispatcher.Invoke(() =>
+    {
+        sessionOn = on;
+        if (on)
+        {
+            glowEllipse.Width = 300; glowEllipse.Height = 100;
+            glowEllipse.Margin = new Thickness(0, -52, 0, 0);
+            glowEllipse.Fill = new RadialGradientBrush(
+                new GradientStopCollection
+                {
+                    new GradientStop(Color.FromArgb(0xFF, 0xD8, 0xA8, 0xFF), 0.0),
+                    new GradientStop(Color.FromArgb(0xC0, 0xA8, 0x55, 0xF7), 0.35),
+                    new GradientStop(Color.FromArgb(0x00, 0x7C, 0x3A, 0xED), 1.0)
+                });
+            glowEllipse.RenderTransformOrigin = new Point(0.5, 0.5);
+            glowEllipse.RenderTransform = new ScaleTransform(1, 1);
+            normalShellEffect ??= shell.Effect;
+            studioLight = new DropShadowEffect { Color = Color.FromRgb(0xB8, 0x6B, 0xFF), BlurRadius = 20, ShadowDepth = 0, Opacity = 0.85 };
+            shell.Effect = studioLight;
+        }
+        else
+        {
+            glowEllipse.Width = 260; glowEllipse.Height = 80;
+            glowEllipse.Margin = new Thickness(0, -46, 0, 0);
+            glowEllipse.Fill = new RadialGradientBrush(Color.FromArgb(0x90, 0x7C, 0x3A, 0xED), Color.FromArgb(0x00, 0x7C, 0x3A, 0xED));
+            glowEllipse.Opacity = 1;
+            glowEllipse.RenderTransform = Transform.Identity;
+            shell.Effect = normalShellEffect;
+            studioLight = null;
+        }
+    });
+
+    // Called about 20 times a second with the microphone loudness while a conversation is open.
+    public void PushLevel(double rms) => Dispatcher.BeginInvoke(() =>
+    {
+        if (!sessionOn || studioLight == null) return;
+        double v = Math.Clamp(Math.Sqrt(rms / 0.04), 0, 1);
+        double breathe = 0.5 + 0.5 * Math.Sin(DateTime.UtcNow.TimeOfDay.TotalSeconds * 2.2); // slow idle pulse, like a studio light
+        double level = Math.Max(v, 0.25 * breathe);
+        glowEllipse.Opacity = 0.5 + 0.4 * level;
+        if (glowEllipse.RenderTransform is ScaleTransform st) { st.ScaleX = 1 + 0.08 * level; st.ScaleY = 1 + 0.12 * level; }
+        studioLight.BlurRadius = 16 + 18 * level;
+        studioLight.Opacity = 0.65 + 0.3 * level;
+    }, System.Windows.Threading.DispatcherPriority.Background);
+
+    void PaintWave()
+    {
+        for (int i = 0; i < waveDots.Count; i++)
+        {
+            double v = waveLevels[i];
+            waveDots[i].Height = 5 + v * 30;
+            waveDots[i].Background = v > 0.12 ? B("#46F0C4") : B("#5E7378");
+        }
+    }
     public Action<bool>? GameToggle;
     bool gameOn;
     // Called when game mode changes (by the button, the tray menu or auto-detection) so the button shows the truth.
@@ -143,7 +207,7 @@ public sealed class NotchWindow : Window
         var dim = B("#9FB2B6");
         var darkCircle = B("#1D292C");
 
-        var glow = new Ellipse
+        var glow = glowEllipse = new Ellipse
         {
             Width = 260, Height = 80,
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top,
@@ -194,6 +258,13 @@ public sealed class NotchWindow : Window
             MaxHeight = MaxH - 215, Content = body
         };
         voiceView = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 10, 0, 10) };
+        waveRow = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, Height = 38, Margin = new Thickness(0, 0, 0, 8), Visibility = Visibility.Collapsed };
+        for (int i = 0; i < waveLevels.Length; i++)
+        {
+            var dot = new Border { Width = 5, Height = 5, CornerRadius = new CornerRadius(2.5), Background = B("#5E7378"), Margin = new Thickness(2, 0, 2, 0), VerticalAlignment = VerticalAlignment.Center };
+            waveDots.Add(dot); waveRow.Children.Add(dot);
+        }
+        voiceView.Children.Add(waveRow);
         voiceView.Children.Add(title);
         voiceView.Children.Add(bodyScroll);
 
@@ -509,8 +580,9 @@ public sealed class NotchWindow : Window
             return b;
         }
 
-        stack.Children.Add(Item("Local AI", $"{settings.Model} · runs on this PC", !settings.UseApi, () => PickEngine(false)));
-        stack.Children.Add(Item("API", settings.ApiKey.Length == 0 ? "Tap to add your key" : $"{settings.ApiModel} · online", settings.UseApi, () => PickEngine(true)));
+        stack.Children.Add(Item("Built-in AI", "Qwen2.5-VL · inside Clicky, offline", settings.IsBuiltin, () => PickEngine("builtin")));
+        stack.Children.Add(Item("Ollama", $"{settings.Model} · needs Ollama installed", settings.Provider == "local", () => PickEngine("local")));
+        stack.Children.Add(Item("API", settings.ApiKey.Length == 0 ? "Tap to add your key" : $"{settings.ApiModel} · online", settings.Provider == "api", () => PickEngine("api")));
         stack.Children.Add(new Border { Height = 1, Background = B("#26343A"), Margin = new Thickness(8, 4, 8, 4) });
         var more = new TextBlock { Text = "More options…", FontFamily = UiFont, FontSize = 12.5, Foreground = muted, Margin = new Thickness(10, 6, 10, 8), Cursor = Cursors.Hand };
         more.MouseLeftButtonUp += (_, _) => { CloseEngineMenu(); OpenEngineSettings(); };
@@ -543,14 +615,14 @@ public sealed class NotchWindow : Window
         ShowSettingsPage(2);
     }
 
-    async void PickEngine(bool api)
+    async void PickEngine(string provider)
     {
         CloseEngineMenu();
-        if (api && settings.ApiKey.Length == 0) { OpenEngineSettings(); return; }
-        if (settings.UseApi == api) return;
-        SetStatus(api ? $"Switching to the API ({settings.ApiModel})..." : "Switching to local AI, loading the model...");
-        await OllamaServer.SetProviderAsync(settings, api, t => Dispatcher.BeginInvoke(() => SetStatus(t)));
-        SetStatus(api ? $"Now using the API ({settings.ApiModel})." : "Now using local AI.");
+        if (provider == "api" && settings.ApiKey.Length == 0) { OpenEngineSettings(); return; }
+        if (settings.Provider == provider) return;
+        SetStatus("Switching engine...");
+        await OllamaServer.SetProviderAsync(settings, provider, t => Dispatcher.BeginInvoke(() => SetStatus(t)));
+        SetStatus("Now using " + settings.EngineLabel + ".");
     }
 
     UIElement BuildHome()
@@ -798,6 +870,8 @@ public sealed class NotchWindow : Window
         body.Text = text;
         ((TextBlock)pauseButton.Tag).Text = companion.IsPaused ? "" : "";
         bodyScroll.ScrollToTop();
+        // During a Hey Clicky conversation the panel stays closed: only the notch glows and Clicky answers aloud.
+        if (sessionOn) return;
         pinned = false;
         SetExpanded(true);
         ScheduleCollapse(Math.Min(20, 4 + text.Length * 0.06));

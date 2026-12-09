@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Threading;
 using System.Threading.Tasks;
@@ -18,9 +19,12 @@ public static class Program
         using var mutex = new Mutex(true, "ClickyLocal.SingleInstance", out bool created);
         if (!created) return;
 
+        if (!Bundle.EnsureUnpacked()) return;
         Extras.SeedBuiltIns();
         var app = new System.Windows.Application { ShutdownMode = System.Windows.ShutdownMode.OnExplicitShutdown };
         var settings = Settings.Load();
+        Profile.Seed(settings);
+        Vocab.Seed();
         var overlay = new OverlayWindow();
         overlay.ApplySettings(settings);
         NotchWindow notch = null!;
@@ -57,16 +61,13 @@ public static class Program
             {
                 // Don't listen while Clicky talks or for a moment afterwards, or it hears its own voice from the speakers.
                 if (companion.IsSpeaking) lastSpoke = DateTime.UtcNow;
-                return game.Active || talking || companion.IsBusy || (DateTime.UtcNow - lastSpoke).TotalMilliseconds < 1800;
+                return game.Active || talking || companion.IsBusy || (DateTime.UtcNow - lastSpoke).TotalMilliseconds < 500;
             },
             cmd => app.Dispatcher.InvokeAsync(() => companion.AskAsync(cmd)).Task.Unwrap(),
             t => Say(t));
-        wake.Awake = on => app.Dispatcher.BeginInvoke(() =>
-        {
-            overlay.SetListening(on);
-            notch.SetListening(on);
-        });
-        wake.Prompted = () => app.Dispatcher.BeginInvoke(() => companion.Announce("I'm listening."));
+        wake.Awake = on => notch.SetSession(on);
+        wake.Level = v => notch.PushLevel(v);
+        wake.Speak = t => app.Dispatcher.BeginInvoke(() => companion.SpeakOnly(t));
         settingsPages.wakeToggle = on => { if (on) wake.Start(); else wake.Stop(); };
         game.Changed += on => { if (on) wake.Stop(); else wake.Start(); };
 
@@ -141,6 +142,7 @@ public static class Program
         wake.Stop();
         WhisperServer.Stop();
         OllamaServer.Stop();
+        LlamaServer.Stop();
         Extras.Shutdown();
         JobManager.StopAll();
         Assistant.StopTimer();
@@ -155,6 +157,39 @@ public static class Program
         var outFile = System.IO.Path.Combine(Settings.Folder, "selftest.txt");
         try
         {
+            if (topic.StartsWith("find:"))
+            {
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                var res = FileFinder.Search(topic[5..], null, s => s);
+                System.IO.File.WriteAllText(outFile, $"{sw.ElapsedMilliseconds} ms\n" + string.Join("\n", res));
+                return;
+            }
+            if (topic == "windows")
+            {
+                System.IO.File.WriteAllText(outFile, WindowInfo.SpokenOpenApps());
+                return;
+            }
+            if (topic.StartsWith("vocab:"))
+            {
+                Vocab.Seed();
+                System.IO.File.WriteAllText(outFile, Vocab.Apply(topic[6..]));
+                return;
+            }
+            if (topic.StartsWith("chat:"))
+            {
+                // Plain chat through the configured engine (online or local), no screen, no tools. Questions are split by |.
+                var live = Settings.Load();
+                var sbc = new System.Text.StringBuilder();
+                foreach (var q in topic[5..].Split('|'))
+                {
+                    var client = new LocalVisionClient(live);
+                    if (Companion.Noise(q)) { sbc.AppendLine("Q: " + q + " -> (ignored as noise)"); continue; }
+                    var r = client.AskAsync(q, new List<Shot>(), null, null).GetAwaiter().GetResult();
+                    sbc.AppendLine("Q: " + q + " -> " + r);
+                }
+                System.IO.File.WriteAllText(outFile, sbc.ToString());
+                return;
+            }
             if (topic.StartsWith("ask:"))
             {
                 // Runs one request through the normal tool-using agent (foreground settings) and records the answer.

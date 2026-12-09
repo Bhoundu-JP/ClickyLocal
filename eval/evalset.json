@@ -1,0 +1,219 @@
+[
+ {
+  "id": 1,
+  "question": "Can you open blender?",
+  "category": "open_app",
+  "expect": "Calls open_app (Blender). Says it is open. Short.",
+  "status": "ok"
+ },
+ {
+  "id": 2,
+  "question": "Click how to get a new object in the blender",
+  "category": "screen_help",
+  "expect": "Looks at the screen. Tells the Blender shortcut for Add menu (Shift+A). Medium length.",
+  "status": "check"
+ },
+ {
+  "id": 3,
+  "question": "Open up Spotify",
+  "category": "open_app",
+  "expect": "Calls open_app (Spotify).",
+  "status": "ok"
+ },
+ {
+  "id": 4,
+  "question": "Run Valorant.",
+  "category": "open_app",
+  "expect": "Calls open_app (Valorant). Does not start game mode by itself.",
+  "status": "ok"
+ },
+ {
+  "id": 5,
+  "question": "hi",
+  "category": "chat",
+  "expect": "Short greeting. No tool.",
+  "status": "ok"
+ },
+ {
+  "id": 6,
+  "question": "Can you search on Google how to make a cookie?",
+  "category": "web_search",
+  "expect": "Calls web_lookup. Gives a short recipe summary from real results. Does not claim to search later.",
+  "status": "check"
+ },
+ {
+  "id": 7,
+  "question": "whats is this tool on the screeen",
+  "category": "screen_question",
+  "expect": "Names the tool or site on screen in 1 to 3 sentences.",
+  "status": "ok"
+ },
+ {
+  "id": 8,
+  "question": "What's up?",
+  "category": "chat",
+  "expect": "Short friendly reply. Never empty.",
+  "status": "BAD: empty reply (fixed by token limit change)"
+ },
+ {
+  "id": 9,
+  "question": "Open YouTube.",
+  "category": "open_url",
+  "expect": "Calls open_url (youtube.com).",
+  "status": "ok"
+ },
+ {
+  "id": 10,
+  "question": "Open Chrome and open type in the search open code",
+  "category": "multi_step",
+  "expect": "Opens Chrome, then searches 'open code'. Uses the Chrome bridge if connected.",
+  "status": "check"
+ },
+ {
+  "id": 11,
+  "question": "Can you explain me all the screen in short?",
+  "category": "screen_question",
+  "expect": "Summary of the screen in 3 to 5 sentences.",
+  "status": "BAD: empty reply (fixed)"
+ },
+ {
+  "id": 12,
+  "question": "What's on the screen?",
+  "category": "screen_question",
+  "expect": "Summary of the screen in 3 to 5 sentences.",
+  "status": "BAD: empty reply (fixed)"
+ },
+ {
+  "id": 13,
+  "question": "what's on the screen",
+  "category": "screen_question",
+  "expect": "Summary of the screen in 3 to 5 sentences.",
+  "status": "ok"
+ },
+ {
+  "id": 14,
+  "question": "So check the files and tell me REA is installed or not in open code.",
+  "category": "file_task",
+  "expect": "Checks files with the file tools, then says yes or no.",
+  "status": "check"
+ },
+ {
+  "id": 15,
+  "question": "Can you close this tab?",
+  "category": "tab_control",
+  "expect": "Closes the tab (press ctrl+w or browser tool). Asks first if risky.",
+  "status": "ok"
+ },
+ {
+  "id": 16,
+  "question": "open discord",
+  "category": "open_app",
+  "expect": "Calls open_app (Discord).",
+  "status": "ok"
+ },
+ {
+  "id": 17,
+  "question": "$7000.",
+  "category": "fragment",
+  "expect": "Speech fragment. Should ask one short question, or ignore.",
+  "status": "BAD: guessed an answer (Whisper heard a fragment)"
+ },
+ {
+  "id": 18,
+  "question": "was GTS6.",
+  "category": "fragment",
+  "expect": "Mishearing of 'GTA 6'. Should ask what the user means.",
+  "status": "BAD: guessed an answer"
+ },
+ {
+  "id": 19,
+  "question": "to build a JTS6.",
+  "category": "fragment",
+  "expect": "Mishearing. Should ask what the user means.",
+  "status": "BAD: guessed an answer"
+ },
+ {
+  "id": 20,
+  "question": "can you check the xampp student feddback file and see why is my mysql is crashing",
+  "category": "file_task",
+  "expect": "Uses file tools to find the file and read the MySQL log. Names the cause.",
+  "status": "check"
+ },
+ {
+  "id": 21,
+  "question": "look at the logs",
+  "category": "screen_question",
+  "expect": "Reads the logs shown on screen. Names the likely cause in 3 to 5 sentences.",
+  "status": "ok"
+ },
+ {
+  "id": 22,
+  "question": "what can i do to set my mysql started",
+  "category": "screen_help",
+  "expect": "Tells the XAMPP step to start MySQL.",
+  "status": "ok"
+ },
+ {
+  "id": 23,
+  "question": "how to change the mysql port",
+  "category": "screen_help",
+  "expect": "Tells XAMPP Config steps, short.",
+  "status": "ok"
+ },
+ {
+  "id": 24,
+  "question": "write a simple hello world php code",
+  "category": "file_task",
+  "expect": "Writes hello.php. Says where it is saved.",
+  "status": "ok"
+ },
+ {
+  "id": 25,
+  "question": "what is extranal validate and internal validate",
+  "category": "knowledge",
+  "expect": "Explains both terms in 3 to 5 sentences. Does not say 'not on the page' when the question is general.",
+  "status": "BAD: looked only at the screen"
+ },
+ {
+  "id": 26,
+  "question": "uh",
+  "category": "fragment",
+  "expect": "Filler word. Should ignore it or ask what the user wants.",
+  "status": "BAD: gave a long answer"
+ },
+ {
+  "id": 27,
+  "question": "Remind me to drink water at 5 pm",
+  "category": "reminder",
+  "expect": "Calls set_reminder for 5 pm today.",
+  "status": "new"
+ },
+ {
+  "id": 28,
+  "question": "Add buy milk to my to-do list",
+  "category": "todo",
+  "expect": "Calls add_todo. Confirms in one sentence.",
+  "status": "new"
+ },
+ {
+  "id": 29,
+  "question": "What time is it?",
+  "category": "chat",
+  "expect": "Says the current time. No tool needed.",
+  "status": "new"
+ },
+ {
+  "id": 30,
+  "question": "Research how solar panels work and save a report",
+  "category": "job",
+  "expect": "Starts a background research job. Says it will tell the user when done.",
+  "status": "new"
+ },
+ {
+  "id": 31,
+  "question": "Hey Clicky",
+  "category": "wake",
+  "expect": "Says: I'm listening. Then waits for the next sentence.",
+  "status": "new"
+ }
+]
