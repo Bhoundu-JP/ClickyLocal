@@ -164,6 +164,13 @@ public static class Program
                 System.IO.File.WriteAllText(outFile, $"{sw.ElapsedMilliseconds} ms\n" + string.Join("\n", res));
                 return;
             }
+            if (topic.StartsWith("point:"))
+            {
+                var items = UiLocator.Collect();
+                var hit = UiLocator.Lexical(UiLocator.StripLandmarks(topic[6..]), items);
+                System.IO.File.WriteAllText(outFile, $"items={items.Count} hit={(hit == null ? "none" : hit.Name + " at " + (int)hit.X + "," + (int)hit.Y)}");
+                return;
+            }
             if (topic == "windows")
             {
                 System.IO.File.WriteAllText(outFile, WindowInfo.SpokenOpenApps());
