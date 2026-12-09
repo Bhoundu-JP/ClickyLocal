@@ -193,6 +193,7 @@ public sealed class Companion
         var (spoken, _) = LocalVisionClient.Parse(reply);
         status(spoken);
         Exchange?.Invoke(question, spoken);
+        TraceLog.Record(settings, question, spoken, "agent");
         SpeakText(spoken);
         if (settings.DebugLog) File.AppendAllText(LogPath, $"{DateTime.Now:T} q={question}\n  source=agent reply={reply}\n");
     }
@@ -405,9 +406,30 @@ public sealed class Companion
         if (!busy) SpeakText(job.Status == "done" ? $"Your job {job.Title} is ready." : $"The job {job.Title} didn't finish.");
     }
 
+    // "That was a good answer" / "that was wrong" rate the last answer; good ones become training data.
+    static readonly Regex GoodRx = new(@"^\s*(?:(?:hey|ok|okay)\s+clicky[,\s]+)?(?:good answer|great answer|nice answer|thumbs up|that was (?:good|great|right|correct|perfect|helpful)|that's (?:right|correct|perfect|great))[.!]?\s*$", RegexOptions.IgnoreCase);
+    static readonly Regex BadRx = new(@"^\s*(?:(?:hey|ok|okay)\s+clicky[,\s]+)?(?:bad answer|wrong answer|thumbs down|that was (?:bad|wrong|incorrect|not right|not helpful)|that's (?:wrong|incorrect|not right))[.!]?\s*$", RegexOptions.IgnoreCase);
+
+    bool HandleFeedback(string question)
+    {
+        double score;
+        if (GoodRx.IsMatch(question)) score = 1.0;
+        else if (BadRx.IsMatch(question)) score = 0.0;
+        else return false;
+        string reply;
+        if (!settings.LearnFromChats) reply = "Learning from chats is switched off in settings.";
+        else if (!TraceLog.Rate(score)) reply = "I have no recent answer to rate yet.";
+        else reply = score >= 0.5 ? "Thanks, noted. I'll learn from that one." : "Noted. I'll keep that one out of my training.";
+        status(reply);
+        Exchange?.Invoke(question, reply);
+        SpeakText(reply);
+        return true;
+    }
+
     public async Task AskAsync(string question)
     {
         if (Noise(question)) { status("I didn't catch that. Say it again?"); return; }
+        if (HandleFeedback(question)) return;
         if (!LocateRx.IsMatch(question) && PcFact(question) is { } fact) { DirectLog(question, "pc-fact", fact); status(fact); Exchange?.Invoke(question, fact); SpeakText(fact); return; }
         // "Find the Bennett folder" is done directly: search the PC, open File Explorer on the match.
         if (FindRx.IsMatch(question) && FindQuery(question).Length >= 2)
@@ -529,9 +551,11 @@ public sealed class Companion
             bool skipShots = source.StartsWith("ui") || (settings.IsBuiltin && !ScreenIntentRx.IsMatch(question));
             var reply = await claude.AskAsync(question, skipShots ? new List<Shot>() : shots, hint, OnSentence);
             var (spoken, _) = LocalVisionClient.Parse(reply);
-            if (string.IsNullOrWhiteSpace(spoken)) spoken = settings.Provider == "api" ? "The online AI model sent back nothing (it may be busy or rate-limited). Try again, or switch to Local AI from the engine menu." : "The AI sent back nothing. Please try again.";
+            bool gotAnswer = !string.IsNullOrWhiteSpace(spoken);
+            if (!gotAnswer) spoken = settings.Provider == "api" ? "The online AI model sent back nothing (it may be busy or rate-limited). Try again, or switch to Local AI from the engine menu." : "The AI sent back nothing. Please try again.";
             status(spoken);
             Exchange?.Invoke(question, spoken);
+            if (gotAnswer) TraceLog.Record(settings, question, spoken, "screen");
 
             if (settings.DebugLog) File.AppendAllText(LogPath,$"{DateTime.Now:T} q={question}\n  source={source} phrases=[{string.Join(" | ", phrases)}] items={items.Count}\n  reply={reply}\n  targets=[{string.Join("; ", targets.Select(t => $"({t.x:0},{t.y:0}) {t.label}"))}]\n");
             if (targets.Count > 0) await overlay.FlyToAsync(targets);

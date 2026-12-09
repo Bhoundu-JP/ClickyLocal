@@ -101,6 +101,9 @@ public sealed class Settings
     // Say "Hey Clicky" to talk without a shortcut. The microphone is read on this PC only; nothing is kept or sent.
     public bool WakeWord { get; set; } = true;
 
+    // Remember questions and answers on this PC so the model can be fine-tuned on the good ones (see TraceLog.cs). Nothing leaves the PC.
+    public bool LearnFromChats { get; set; } = true;
+
     // Privacy
     public bool AllScreens { get; set; } = true;
     public bool DebugLog { get; set; } = true;

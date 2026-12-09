@@ -33,6 +33,11 @@ By default everything runs locally: the language model (Ollama), speech recognit
 - Background jobs (read-only research that runs while you do something else) and repeating routines.
 - Memory: "remember that..." and "forget...", and standing preferences ("from now on, keep answers short").
 
+**Learn from you (optional fine-tuning)**
+- Clicky saves each question and answer on this PC (`%APPDATA%\ClickyLocal\traces\traces.jsonl`). Nothing is sent anywhere. Turn it off with `LearnFromChats` in `settings.json`.
+- Say "good answer" or "that was wrong" after a reply to rate it. Good, rated answers can become training data.
+- A separate training folder (not in this repo, so your chats stay private) turns the rated chats into a dataset and fine-tunes the local model with Unsloth, then loads it into Ollama. See [docs/LEARNING.md](docs/LEARNING.md).
+
 **Extend it**
 - Skills (markdown files with a front-matter header), plugins, and MCP servers over standard input and output.
 - Universal AI memory: reads saved conversations from other AI apps in a folder you choose. It is switched off automatically while the online API is in use, so old chats never leave the PC.
