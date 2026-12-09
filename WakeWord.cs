@@ -201,8 +201,10 @@ public sealed class WakeWord : IDisposable
             if (text.Contains("Open Spotify. Find the folder")) { Log("ignored (hint echo)"); return; }
             if (Junk.IsMatch(text)) { Log("ignored (noise): " + text); return; }
             var m = WakeRx.Match(text);
-            if (!m.Success) m = BareRx.Match(text);
-            if (m.Success && m.Index <= 12)
+            bool bare = false;
+            if (!m.Success) { m = BareRx.Match(text); bare = m.Success; }
+            // "Hey Clicky" counts anywhere in the phrase (a video or a person may talk just before it); a bare "Clicky" only at the start.
+            if (m.Success && (!bare || m.Index <= 12))
             {
                 string rest = text[(m.Index + m.Length)..].Trim(' ', ',', '.', '!', '?');
                 StartSession();
