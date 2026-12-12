@@ -53,7 +53,7 @@ public sealed class Companion
         {
             var clock = System.Diagnostics.Stopwatch.StartNew();
             var command = Instant.Match(question, PcAgent.FindInstalled);
-            if (command != null)
+            if (command != null && (settings.PcControl || command.Action is "time" or "date"))
             {
                 // Typed or spoken on the PC these run at once; from the phone, locking or opening apps still asks.
                 if (RemoteContext.Current is { } r && command.Action is "open" or "lock" && !await r.Confirm($"Telegram request: {command.Action} {command.Name}?"))
@@ -515,6 +515,8 @@ public sealed class Companion
                 var best = hits[0];
                 FileFinder.ShowInExplorer(best);
                 bool openIt = question.Contains("open", StringComparison.OrdinalIgnoreCase) && System.IO.File.Exists(best) && !question.Contains("explorer", StringComparison.OrdinalIgnoreCase);
+                // Opening a file can run a program, so a request from the phone has to be approved.
+                if (openIt && RemoteContext.Current is { } remote) openIt = await remote.Confirm("Telegram request: open this file?\n" + best);
                 if (openIt) { try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(best) { UseShellExecute = true }); } catch { } }
                 fr = "Found " + System.IO.Path.GetFileName(best) + " in " + System.IO.Path.GetFileName(System.IO.Path.GetDirectoryName(best) ?? "") + ". I opened File Explorer on it." + (hits.Count > 1 ? " There are " + (hits.Count - 1) + " other matches." : "");
             }

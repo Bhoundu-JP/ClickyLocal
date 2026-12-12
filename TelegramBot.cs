@@ -43,6 +43,7 @@ public static class TelegramBot
     static readonly SemaphoreSlim oneAtATime = new(1, 1);
     static volatile bool locked;
     static bool watching;
+    static int wrongCodes;
 
     // Shown in Settings. You send it once to the bot, so a stranger who finds the bot can't claim it.
     public static string PairingCode { get; } = System.Security.Cryptography.RandomNumberGenerator.GetInt32(100000, 1000000).ToString();
@@ -141,7 +142,9 @@ public static class TelegramBot
         var text = message["text"]?.GetValue<string>() ?? "";
         bool isPrivate = message["chat"]?["type"]?.GetValue<string>() == "private";
 
-        if (settings.TelegramChatId == 0 && isPrivate && text.Trim() == "/start " + PairingCode)
+        if (settings.TelegramChatId == 0 && isPrivate && text.StartsWith("/start ") && text.Trim() != "/start " + PairingCode) wrongCodes++;
+        // Five wrong codes stop pairing until Clicky restarts, so the code can't be guessed.
+        if (settings.TelegramChatId == 0 && wrongCodes < 5 && isPrivate && text.Trim() == "/start " + PairingCode)
         {
             settings.TelegramChatId = chat;
             settings.Save();

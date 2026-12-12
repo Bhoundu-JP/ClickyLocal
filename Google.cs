@@ -305,7 +305,8 @@ public static class GoogleCommands
     // summarize turns mail text into a summary with the model (only when the model is allowed to see mail).
     public static async Task<string?> TryAsync(string q, Settings s, Func<string, Task<string>> summarize)
     {
-        if (Writing.IsMatch(q) || !Google.Connected(s)) return null;
+        // "Read the email on my screen" is about the screen, not the inbox.
+        if (Writing.IsMatch(q) || Regex.IsMatch(q, @"\bon (my|the) screen\b|\bthis (e-?mail|mail)\b", I) || !Google.Connected(s)) return null;
         bool modelMaySee = !s.IsOnline || s.OnlineMayReadMail;
         if (s.GmailEnabled)
         {

@@ -15,11 +15,11 @@ public sealed partial class PcAgent
 
     // After outside text has been read, these need a yes even if risky-action prompts are off.
     static readonly HashSet<string> ActsOnPc = new()
-    { "open_url", "open_path", "run_command", "write_file", "move_path", "copy_path", "delete_path", "close_app", "type_text", "press_keys", "click_ui", "set_clipboard", "browser_click", "browser_type", "browser_open", "set_startup_app", "clean_temp_files" };
+    { "open_url", "open_path", "run_command", "write_file", "move_path", "copy_path", "delete_path", "close_app", "type_text", "press_keys", "click_ui", "set_clipboard", "browser_click", "browser_type", "browser_open" };
 
     // A request from the phone can't see the screen, so these always need approval: they act on the PC or send its content out.
     static readonly HashSet<string> RemoteNeedsOk = new(ActsOnPc)
-    { "read_file", "get_clipboard", "open_app", "find_and_show", "show_in_explorer", "find_files", "list_files", "lock_pc" };
+    { "read_file", "get_clipboard", "open_app", "find_and_show", "show_in_explorer", "find_files", "list_files", "lock_pc", "browser_read", "browser_tabs" };
 
     bool tainted;
 
@@ -28,7 +28,7 @@ public sealed partial class PcAgent
         if (args.ToJsonString().Contains("[REDACTED_", StringComparison.Ordinal))
             return "That value is hidden for safety, so I can't use it. Ask the user to do this step themselves.";
         bool remote = RemoteContext.Current != null;
-        if ((remote && RemoteNeedsOk.Contains(name)) || (tainted && ActsOnPc.Contains(name)))
+        if ((remote && (RemoteNeedsOk.Contains(name) || name.StartsWith("mcp__"))) ||(tainted && ActsOnPc.Contains(name)))
         {
             var what = $"{(remote ? "Telegram request" : "After reading outside content")}: allow {name}?\n{Short(args.ToJsonString())}";
             if (!await confirm(what)) return "The user denied it.";

@@ -38,6 +38,20 @@ By default everything runs locally: the language model (Ollama), speech recognit
 - Say "good answer" or "that was wrong" after a reply to rate it. Good, rated answers can become training data.
 - A separate training folder (not in this repo, so your chats stay private) turns the rated chats into a dataset and fine-tunes the local model with Unsloth, then loads it into Ollama. See [docs/LEARNING.md](docs/LEARNING.md).
 
+**Instant commands and safety**
+- Time, date, volume, mute, media keys, brightness, lock and "open <app>" run without the model.
+- Passwords, one-time codes, card numbers, CVV, Aadhaar, PAN, API keys and bearer tokens are masked before any model, log or memory sees them. In screenshots they are blacked out using the text recognition built into Windows. Text recognition can miss a line, so this is a safety net and not a guarantee.
+
+**Online services (all off until you switch them on)**
+- Free model router: an ordered list of OpenAI-compatible providers, then Ollama or the built-in AI.
+- Gmail: unread, search, read, summarize and drafts. Sending a saved draft has its own switch and always shows Allow / Deny.
+- Google Calendar: today, next event, a given day, "am I free at 5pm". Adding events has its own switch.
+- Telegram bot: type or send voice notes from your phone. It is paired to one chat with a code.
+
+**Extras**
+- Approve by voice ("yes" / "no") and "Clicky, stop".
+- Action log, app usage ("what apps did I use today?"), morning brief, temporary-file cleanup and startup apps.
+
 **Extend it**
 - Skills (markdown files with a front-matter header), plugins, and MCP servers over standard input and output.
 - Universal AI memory: reads saved conversations from other AI apps in a folder you choose. It is switched off automatically while the online API is in use, so old chats never leave the PC.

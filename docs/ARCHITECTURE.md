@@ -44,6 +44,17 @@ About 6,000 lines of C# across 25 files, plus a Chrome extension.
 | `GameMode.cs` | Detects full-screen games and pauses the heavy engines |
 | `Native.cs` | Win32 interop |
 | `extension/` | Manifest V3 extension: `background.js`, `popup.html`, `popup.js` |
+| `ModelGateway.cs` | The one way to a model: redacts, then sends; the free router with fallback |
+| `Redactor.cs` | Secret masking, DPAPI helper, the redacted debug log |
+| `ScreenRedactor.cs` | Blacks out secrets in screenshots using Windows text recognition |
+| `Instant.cs` | Commands that need no model, volume, brightness, lock |
+| `AgentTools.cs` | Agent tools for the newer features and their safety checks |
+| `Google.cs` | OAuth sign-in, Gmail, Calendar and their spoken commands |
+| `TelegramBot.cs` | Long-polling bot, pairing, voice notes, remote approval |
+| `Activity.cs` | Action log and app usage |
+| `Maintenance.cs` | Temporary-file cleanup and startup apps |
+| `SettingsPagesMore.cs` | The Features and Connections pages |
+| `EvalChecks.cs` | Developer checks, cases in `eval/` |
 
 ## Safety design
 
