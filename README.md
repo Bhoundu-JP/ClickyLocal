@@ -47,6 +47,7 @@ By default everything runs locally: the language model (Ollama), speech recognit
 - Gmail: unread, search, read, summarize and drafts. Sending a saved draft has its own switch and always shows Allow / Deny.
 - Google Calendar: today, next event, a given day, "am I free at 5pm". Adding events has its own switch.
 - Telegram bot: type or send voice notes from your phone. It is paired to one chat with a code.
+- Discord bot: direct messages and voice messages, paired to one person with a code.
 
 **Extras**
 - Approve by voice ("yes" / "no") and "Clicky, stop".
@@ -87,7 +88,7 @@ A developer check runs one research job without the interface and writes the res
 .\bin\Release\net9.0-windows10.0.19041.0\ClickyLocal.exe --selftest-job "your topic"
 ```
 
-Checks that need no model (run from the project folder): `eval:redact`, `eval:instant`, `eval:screen`, `eval:router`, `eval:voice`, `eval:pages`, `eval:platform`.
+Checks that need no model (run from the project folder): `eval:redact`, `eval:instant`, `eval:screen`, `eval:router`, `eval:voice`, `eval:pages`, `eval:platform`, `eval:discord` (runs a fake Discord on this PC).
 
 ```powershell
 .\bin\Release\net9.0-windows10.0.19041.0\ClickyLocal.exe --selftest-job eval:redact
@@ -98,6 +99,8 @@ Checks that need no model (run from the project folder): `eval:redact`, `eval:in
 **Google.** In Google Cloud Console: create a project, enable the Gmail API and the Google Calendar API, set up the OAuth consent screen, and create an OAuth client of type *Desktop app*. Set the publishing status to *In production*, because in *Testing* the sign-in expires after 7 days. Paste the client ID and secret in Settings > Connections, then press Connect. Google shows an "unverified app" warning for your own client.
 
 **Telegram.** Create a bot with @BotFather, paste the token in Settings > Connections, switch the bot on, then send the shown `/start 123456` to your bot.
+
+**Discord.** At discord.com/developers/applications, create an application, open *Bot* and copy the token. Under *OAuth2 > URL Generator*, pick the `bot` scope and add the bot to a server of your own, so you can message it. Paste the token in Settings > Connections, switch the bot on, then send the shown `pair 123456` to the bot in a direct message. No privileged intents are needed.
 
 **Router.** Paste an NVIDIA (build.nvidia.com) and/or OpenRouter key in Settings > Connections and switch the router on. Model names on free tiers change, so edit them there if one stops working.
 
@@ -117,7 +120,7 @@ Settings live in `%APPDATA%\ClickyLocal\settings.json` and are edited in the app
 |---|---|
 | Engine | built-in AI |
 | Instant commands, hide secrets | on |
-| Router, Gmail, Calendar, Telegram, voice control, action log, app usage, morning brief, cleanup | off |
+| Router, Gmail, Calendar, Telegram, Discord, voice control, action log, app usage, morning brief, cleanup | off |
 | Local model | `qwen3.5:4b` at `http://localhost:11434` |
 | Online API base URL | `https://integrate.api.nvidia.com/v1` |
 | Online model | `deepseek-ai/deepseek-v4.1-flash` |
@@ -136,9 +139,10 @@ The online API key is stored encrypted for your Windows user (DPAPI), never as p
 - With the online API selected, Clicky asks before sending a page's text or clipboard online, and screenshots are sent only if you turn on API vision.
 - The Chrome bridge listens only on this PC.
 - A debug log is kept in `%APPDATA%\ClickyLocal\debug.log` (on by default, can be turned off). Secrets are masked in it.
-- API keys, the Google client secret and refresh token, the Telegram token and the Chrome bridge token are encrypted with DPAPI. The Chrome extension's own `config.json` holds a copy of its token, because the extension has to read it.
+- API keys, the Google client secret and refresh token, the Telegram and Discord tokens and the Chrome bridge token are encrypted with DPAPI. The Chrome extension's own `config.json` holds a copy of its token, because the extension has to read it.
 - With the router, questions go to the providers you listed. Mail and calendar text reach an online model only if you switch that on.
 - With Telegram on, your messages, voice notes and Clicky's replies pass through Telegram's servers.
+- With Discord on, the same is true for Discord's servers.
 
 ## Project layout
 

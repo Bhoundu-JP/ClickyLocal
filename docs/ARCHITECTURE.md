@@ -51,6 +51,7 @@ About 6,000 lines of C# across 25 files, plus a Chrome extension.
 | `AgentTools.cs` | Agent tools for the newer features and their safety checks |
 | `Google.cs` | OAuth sign-in, Gmail, Calendar and their spoken commands |
 | `TelegramBot.cs` | Long-polling bot, pairing, voice notes, remote approval |
+| `DiscordBot.cs` | Gateway connection, pairing, voice messages, remote approval |
 | `Activity.cs` | Action log and app usage |
 | `Maintenance.cs` | Temporary-file cleanup and startup apps |
 | `SettingsPagesMore.cs` | The Features and Connections pages |
@@ -66,6 +67,7 @@ About 6,000 lines of C# across 25 files, plus a Chrome extension.
 - **Keys and tokens**: encrypted with Windows DPAPI for the current user.
 - **Redaction**: every model request passes `ModelGateway`, which masks secrets first.
 - **Outside text**: after mail, calendar or web text is read, actions on the PC need approval.
+- **Discord**: the same rules as Telegram, in direct messages only.
 - **Telegram**: one paired chat only. Actions from the phone need approval on the PC, or a button in Telegram when the PC is locked.
 
 ## Known limits

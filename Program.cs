@@ -78,6 +78,10 @@ public static class Program
             (text, confirm) => app.Dispatcher.InvokeAsync(() => companion.AskRemoteAsync(text, confirm)).Task.Unwrap(),
             companion.Confirm);
         TelegramBot.Restart();
+        DiscordBot.Init(settings,
+            (text, confirm) => app.Dispatcher.InvokeAsync(() => companion.AskRemoteAsync(text, confirm, "Discord")).Task.Unwrap(),
+            companion.Confirm);
+        DiscordBot.Restart();
         if (settings.AppUsageEnabled) AppUsage.Start();
 
         // The morning brief: once a day, at or after the set time and before noon (the PC may start late).
@@ -96,6 +100,7 @@ public static class Program
             await companion.AskAsync("give me my daily briefing");
             companion.Exchange -= Keep;
             await TelegramBot.Send(brief);
+            await DiscordBot.Send(brief);
         };
         briefTimer.Start();
         game.Changed += on => { if (on) wake.Stop(); else wake.Start(); };
@@ -170,6 +175,7 @@ public static class Program
         tray.Visible = false;
         briefTimer.Stop();
         TelegramBot.Stop();
+        DiscordBot.Stop();
         AppUsage.Stop();
         wake.Stop();
         WhisperServer.Stop();

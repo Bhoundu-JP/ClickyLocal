@@ -69,7 +69,7 @@ public sealed partial class SettingsPages
         ("Chrome", "", "Use Google and your browser"),
         ("About", "", "This build"),
         ("Features", "", "Instant commands, safety, extras"),
-        ("Connections", "", "Router, Google, Telegram")
+        ("Connections", "", "Router, Google, Telegram, Discord")
     };
 
     readonly SolidColorBrush primary = B("#F2F3F2");

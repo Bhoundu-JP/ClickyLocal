@@ -126,6 +126,30 @@ public sealed partial class SettingsPages
                     Btn("Unpair", () => { s.TelegramChatId = 0; Save(); TelegramBot.Restart(); botState.Text = "Unpaired"; })
                 }
             })));
+
+        // ---------- Discord ----------
+        page.Children.Add(Section("Discord"));
+        var discordState = T(DiscordBot.State, 12.5, secondary);
+        page.Children.Add(Card(
+            Switch("Discord bot", "Message Clicky directly in Discord. Text and voice messages pass through Discord's servers.", s.DiscordEnabled, v =>
+            {
+                s.DiscordEnabled = v; Save();
+                DiscordBot.Restart();
+            }),
+            Row("Bot token", "From the Discord Developer Portal. Stored encrypted.", SecretBox(Secret.Unprotect(s.DiscordTokenProtected), v => s.DiscordTokenProtected = Secret.Protect(v))),
+            Row("Pairing", s.DiscordUserId.Length == 0 ? "Send this to your bot in a direct message." : "Paired with your account.",
+                T(s.DiscordUserId.Length == 0 ? "pair " + DiscordBot.PairingCode : "Done", 13, primary)),
+            Row("Status", null, discordState),
+            Row("Apply", "Reconnect after changing the token, or forget the paired account.", new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Children =
+                {
+                    Btn("Reconnect", () => { DiscordBot.Restart(); discordState.Text = DiscordBot.State; }),
+                    new Border { Width = 6 },
+                    Btn("Unpair", () => { s.DiscordUserId = s.DiscordChannelId = ""; Save(); DiscordBot.Restart(); discordState.Text = "Unpaired"; })
+                }
+            })));
         return page;
     }
 }

@@ -30,7 +30,7 @@ public sealed partial class PcAgent
         bool remote = RemoteContext.Current != null;
         if ((remote && (RemoteNeedsOk.Contains(name) || name.StartsWith("mcp__"))) ||(tainted && ActsOnPc.Contains(name)))
         {
-            var what = $"{(remote ? "Telegram request" : "After reading outside content")}: allow {name}?\n{Short(args.ToJsonString())}";
+            var what = $"{(remote ? RemoteContext.Current!.Channel + " request" : "After reading outside content")}: allow {name}?\n{Short(args.ToJsonString())}";
             if (!await confirm(what)) return "The user denied it.";
         }
         return null;

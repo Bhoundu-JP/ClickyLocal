@@ -47,6 +47,7 @@ public static class Redactor
         (new Regex(@"\bGOCSPX-[A-Za-z0-9_-]{20,}", C), "API_KEY", 0),
         (new Regex(@"\bxox[abpr]-[A-Za-z0-9-]{10,}", C), "TOKEN", 0),
         (new Regex(@"\b\d{8,10}:AA[A-Za-z0-9_-]{30,}", C), "TOKEN", 0),
+        (new Regex(@"\b[MNO][A-Za-z0-9_-]{22,27}\.[A-Za-z0-9_-]{6}\.[A-Za-z0-9_-]{27,40}", C), "TOKEN", 0), // Discord bot token
         (new Regex(@"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}", C), "TOKEN", 0),
         (new Regex(@"\bbearer\s+([A-Za-z0-9._~+/=-]{12,})", I), "TOKEN", 1),
         (new Regex(@"\b(?:cvv2?|cvc2?)\b(?:\s*(?:is|:|=|-)\s*|\s+)(\d{3,4})\b", I), "CVV", 1),

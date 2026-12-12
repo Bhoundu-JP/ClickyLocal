@@ -27,6 +27,22 @@ public sealed class RemoteContext
     public Func<string, Task<bool>> Confirm = _ => Task.FromResult(false);
     public string Reply = "";
     public string Status = "";
+    public string Channel = "Telegram";
+
+    // Whether the PC is locked, in which case the Allow / Deny panel can't be seen.
+    public static volatile bool PcLocked;
+    static bool watching;
+
+    public static void WatchLock()
+    {
+        if (watching) return;
+        watching = true;
+        SystemEvents.SessionSwitch += (_, e) =>
+        {
+            if (e.Reason == SessionSwitchReason.SessionLock) PcLocked = true;
+            else if (e.Reason == SessionSwitchReason.SessionUnlock) PcLocked = false;
+        };
+    }
 }
 
 // Talk to Clicky from your phone. Long polling only, so no port is opened on this PC.
@@ -41,8 +57,6 @@ public static class TelegramBot
     static CancellationTokenSource? cts;
     static readonly ConcurrentDictionary<string, TaskCompletionSource<bool>> buttons = new();
     static readonly SemaphoreSlim oneAtATime = new(1, 1);
-    static volatile bool locked;
-    static bool watching;
     static int wrongCodes;
 
     // Shown in Settings. You send it once to the bot, so a stranger who finds the bot can't claim it.
@@ -60,15 +74,7 @@ public static class TelegramBot
     {
         Stop();
         if (!settings.TelegramEnabled || Token.Length == 0) return;
-        if (!watching)
-        {
-            watching = true;
-            SystemEvents.SessionSwitch += (_, e) =>
-            {
-                if (e.Reason == SessionSwitchReason.SessionLock) locked = true;
-                else if (e.Reason == SessionSwitchReason.SessionUnlock) locked = false;
-            };
-        }
+        RemoteContext.WatchLock();
         cts = new CancellationTokenSource();
         var token = cts.Token;
         State = "Connecting...";
@@ -185,7 +191,7 @@ public static class TelegramBot
     // On the PC's panel normally; with buttons in Telegram when the PC is locked and the panel can't be seen.
     static async Task<bool> Approve(string what)
     {
-        if (!locked)
+        if (!RemoteContext.PcLocked)
         {
             await Send("Waiting for your Allow on the PC:\n" + what);
             return await pcConfirm(what);

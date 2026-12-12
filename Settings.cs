@@ -78,6 +78,10 @@ public sealed class Settings
     public bool TelegramEnabled { get; set; }
     public string TelegramTokenProtected { get; set; } = "";
     public long TelegramChatId { get; set; }
+    public bool DiscordEnabled { get; set; }
+    public string DiscordTokenProtected { get; set; } = "";
+    public string DiscordUserId { get; set; } = "";
+    public string DiscordChannelId { get; set; } = "";
 
     public bool VoiceApproval { get; set; }
     public bool VoiceStop { get; set; }

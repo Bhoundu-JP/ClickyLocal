@@ -185,7 +185,7 @@ public sealed partial class PcAgent
                 int cap = background || name is "read_webpage" or "web_lookup" ? 3500 : 1500;
                 if (result.Length > cap) result = result[..cap] + "\n[output cut]";
                 Note($"tool {name} {args.ToJsonString()} -> {result.Replace('\n', ' ')}");
-                if (settings.ActionLogEnabled) ActionLog.Add(RemoteContext.Current != null ? "telegram" : "pc", name, args.ToJsonString(), result);
+                if (settings.ActionLogEnabled) ActionLog.Add(RemoteContext.Current?.Channel.ToLowerInvariant() ?? "pc", name, args.ToJsonString(), result);
                 if (Untrusted.Contains(name)) tainted = true;
                 messages.Add(new JsonObject { ["role"] = "tool", ["tool_name"] = name, ["content"] = result });
             }

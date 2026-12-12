@@ -11,7 +11,7 @@ namespace ClickyLocal;
 
 // Developer checks for the parts that need no model: "ClickyLocal.exe --selftest-job eval:redact" (or eval:instant).
 // The cases live in eval/*.json. Run it from the project folder; the result goes to selftest.txt.
-public static class EvalChecks
+public static partial class EvalChecks
 {
     public static string Run(string which)
     {
@@ -20,6 +20,7 @@ public static class EvalChecks
         if (which == "router") return Task.Run(Router).GetAwaiter().GetResult();
         if (which == "pages") return Pages();
         if (which == "platform") return Platform();
+        if (which == "discord") return Task.Run(Discord).GetAwaiter().GetResult();
         var file = Path.Combine(Environment.CurrentDirectory, "eval", which == "redact" ? "redaction_cases.json" : "instant_cases.json");
         var cases = (JsonArray)JsonNode.Parse(File.ReadAllText(file))!;
         var report = new StringBuilder();

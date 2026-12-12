@@ -37,9 +37,9 @@ public sealed class Companion
     }
 
     // A request from the phone: the reply is returned instead of spoken.
-    public async Task<string> AskRemoteAsync(string question, Func<string, Task<bool>> confirm)
+    public async Task<string> AskRemoteAsync(string question, Func<string, Task<bool>> confirm, string channel = "Telegram")
     {
-        var remote = new RemoteContext { Confirm = confirm };
+        var remote = new RemoteContext { Confirm = confirm, Channel = channel };
         RemoteContext.Current = remote;
         if (busy) return "I'm in the middle of something on the PC. Ask me again in a moment.";
         await AskAsync(question);
@@ -56,13 +56,13 @@ public sealed class Companion
             if (command != null && (settings.PcControl || command.Action is "time" or "date"))
             {
                 // Typed or spoken on the PC these run at once; from the phone, locking or opening apps still asks.
-                if (RemoteContext.Current is { } r && command.Action is "open" or "lock" && !await r.Confirm($"Telegram request: {command.Action} {command.Name}?"))
+                if (RemoteContext.Current is { } r && command.Action is "open" or "lock" && !await r.Confirm($"{r.Channel} request: {command.Action} {command.Name}?"))
                 {
                     Answer(question, "instant", "Okay, I won't.");
                     return true;
                 }
                 var done = Instant.Run(command);
-                if (settings.ActionLogEnabled) ActionLog.Add(RemoteContext.Current != null ? "telegram" : "pc", "instant " + command.Action, command.Name, done);
+                if (settings.ActionLogEnabled) ActionLog.Add(RemoteContext.Current?.Channel.ToLowerInvariant() ?? "pc", "instant " + command.Action, command.Name, done);
                 Answer(question, $"instant in {clock.ElapsedMilliseconds} ms", done);
                 return true;
             }
@@ -461,6 +461,7 @@ public sealed class Companion
     {
         var text = $"Reminder: {r.Text}";
         _ = TelegramBot.Send(text);
+        _ = DiscordBot.Send(text);
         status(text);
         Exchange?.Invoke("Reminder", text);
         SpeakText($"Reminder: {r.Text}");
@@ -516,7 +517,7 @@ public sealed class Companion
                 FileFinder.ShowInExplorer(best);
                 bool openIt = question.Contains("open", StringComparison.OrdinalIgnoreCase) && System.IO.File.Exists(best) && !question.Contains("explorer", StringComparison.OrdinalIgnoreCase);
                 // Opening a file can run a program, so a request from the phone has to be approved.
-                if (openIt && RemoteContext.Current is { } remote) openIt = await remote.Confirm("Telegram request: open this file?\n" + best);
+                if (openIt && RemoteContext.Current is { } remote) openIt = await remote.Confirm(remote.Channel + " request: open this file?\n" + best);
                 if (openIt) { try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(best) { UseShellExecute = true }); } catch { } }
                 fr = "Found " + System.IO.Path.GetFileName(best) + " in " + System.IO.Path.GetFileName(System.IO.Path.GetDirectoryName(best) ?? "") + ". I opened File Explorer on it." + (hits.Count > 1 ? " There are " + (hits.Count - 1) + " other matches." : "");
             }
