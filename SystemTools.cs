@@ -181,7 +181,7 @@ public static class SystemTools
     public static void PasteText(string text)
     {
         // Wait until Ctrl, Alt and Shift are let go, or the paste would arrive as a different shortcut.
-        for (int i = 0; i < 40 && ((GetAsyncKeyState(0x11) | GetAsyncKeyState(0x12) | GetAsyncKeyState(0x10)) & 0x8000) != 0; i++) Thread.Sleep(50);
+        for (int i = 0; i < 40 && (((ushort)GetAsyncKeyState(0x11) | (ushort)GetAsyncKeyState(0x12) | (ushort)GetAsyncKeyState(0x10)) & 0x8000) != 0; i++) Thread.Sleep(50);
         ForegroundTracker.RestoreExternal();
         Thread.Sleep(80);
         string? previous = null;

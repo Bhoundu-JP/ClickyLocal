@@ -75,6 +75,27 @@ public sealed class PiperTts
         return new PiperTts(exe, model, rate);
     }
 
+    // The speech as raw 16-bit mono samples, without playing it (used for Telegram voice notes).
+    public async Task<(byte[] Pcm, int Rate)> RenderAsync(string text)
+    {
+        var psi = new ProcessStartInfo(exe, $"--model \"{model}\" --output_raw")
+        {
+            RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
+            UseShellExecute = false, CreateNoWindow = true, StandardInputEncoding = new UTF8Encoding(false),
+            WorkingDirectory = Path.GetDirectoryName(exe)!
+        };
+        using var p = Process.Start(psi)!;
+        p.ErrorDataReceived += (_, _) => { };
+        p.BeginErrorReadLine();
+        await p.StandardInput.WriteLineAsync(text.Replace('\n', ' '));
+        p.StandardInput.Close();
+        using var ms = new MemoryStream();
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        try { await p.StandardOutput.BaseStream.CopyToAsync(ms, limit.Token); }
+        catch (OperationCanceledException) { p.Kill(true); }
+        return (ms.ToArray(), sampleRate);
+    }
+
     public void Speak(string text)
     {
         Stop();

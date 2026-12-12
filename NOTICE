@@ -1,0 +1,34 @@
+ClickyLocal
+
+Parts of ClickyLocal port ideas and code patterns from Open Ultron
+(https://github.com/codeWithNitish01/OpenUltron), Copyright 2026 Nitish,
+licensed under the Apache License, Version 2.0. A copy of that license is in
+third-party/OpenUltron-LICENSE.txt. The code was rewritten in C#; no Python
+source is included.
+
+Open Ultron is itself a derivative work of OpenJarvis
+(https://github.com/open-jarvis/OpenJarvis), Copyright The OpenJarvis Authors
+and contributors, Apache License, Version 2.0.
+
+What was ported, and from where:
+
+  Redactor.cs        secret patterns and Luhn check
+                     src/ultron/server/ultron_safety.py
+  Instant.cs         instant command patterns, media keys
+                     src/ultron/server/ultron_brain.py, assistant_tools.py
+  ModelGateway.cs    ordered free providers with local fallback
+                     src/ultron/engine/openai_compat_engines.py,
+                     server/ultron_brain.py
+  Google.cs          unread mail, draft then approve, calendar day view
+                     src/ultron/server/ultron_brain.py, assistant_tools.py
+  TelegramBot.cs     voice note in, voice note out
+                     src/ultron/channels/telegram.py
+  WakeWord.cs        spoken yes / no approval phrases
+                     src/ultron/server/ultron_brain.py
+  Activity.cs        action log, app usage sampling
+                     src/ultron/server/ultron_safety.py, app_tracker.py
+  Maintenance.cs     temporary-file cleanup, startup apps
+                     src/ultron/server/pc_control.py
+
+ClickyLocal is not affiliated with or endorsed by the Open Ultron or OpenJarvis
+authors.

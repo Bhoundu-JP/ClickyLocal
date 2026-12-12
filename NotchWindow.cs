@@ -456,7 +456,7 @@ public sealed class NotchWindow : Window
         {
             AddChat("You", q, dim); AddChat("Clicky", a, white);
             pinned = true;
-            collapseTimer.Stop();
+            collapseTimer?.Stop();
             SetExpanded(true);
         });
 
@@ -698,6 +698,10 @@ public sealed class NotchWindow : Window
     }
 
     public void ShowSettings() => Dispatcher.Invoke(EnterSettings);
+
+    // For voice approval: is the panel waiting, and answer it.
+    public bool Confirming => confirmTcs != null;
+    public void Answer(bool allowed) => Dispatcher.BeginInvoke(() => ResolveConfirm(allowed));
 
     // Shows an Allow / Deny panel in the notch and waits (up to a minute) for the answer.
     public Task<bool> ConfirmAsync(string what)

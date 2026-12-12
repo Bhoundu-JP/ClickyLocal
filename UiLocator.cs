@@ -150,7 +150,9 @@ public static class UiLocator
             if (it.Name.Length > 30 && words.Count - tokens.Count > 2 && !(it.R.Width <= 140 && it.R.Height <= 60)) continue; // long names are chat text, unless the control is a small button
             double score = 100
                 - Math.Max(0, it.Name.Length - tokens.Sum(t => t.Length)) * 0.8
-                - Math.Min(10, it.R.Width * it.R.Height / 100000.0);
+                - Math.Min(10, it.R.Width * it.R.Height / 100000.0)
+                + (it.R.Width <= 140 && it.R.Height <= 60 ? 40 : 0)   // small buttons and icons are what people point at
+                - (it.R.Width > 300 || it.R.Height > 60 ? 40 : 0);   // wide text is chat or document text
             if (score > bestScore) { bestScore = score; best = it; }
         }
         return best == null ? null : ToHit(best);

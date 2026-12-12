@@ -40,7 +40,7 @@ public sealed class ToggleSwitch : Border
 }
 
 // The settings pages, built as plain UI so they can live inside the dropdown panel.
-public sealed class SettingsPages
+public sealed partial class SettingsPages
 {
     static readonly FontFamily Ui = new("Segoe UI Variable Text, Segoe UI");
     static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(4) };
@@ -67,7 +67,9 @@ public sealed class SettingsPages
         ("Memory & Skills", "", "Memory, skills and plugins"),
         ("Jobs & Routines", "", "Background jobs and repeating work"),
         ("Chrome", "", "Use Google and your browser"),
-        ("About", "", "This build")
+        ("About", "", "This build"),
+        ("Features", "", "Instant commands, safety, extras"),
+        ("Connections", "", "Router, Google, Telegram, Discord")
     };
 
     readonly SolidColorBrush primary = B("#F2F3F2");
@@ -92,6 +94,8 @@ public sealed class SettingsPages
         6 => ExtrasPage(),
         7 => JobsPage(),
         8 => ChromePage(),
+        10 => FeaturesPage(),
+        11 => ConnectionsPage(),
         _ => AboutPage()
     };
 

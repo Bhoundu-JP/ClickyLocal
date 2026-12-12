@@ -345,7 +345,7 @@ public static class Extras
 
     public static void Remember(string fact)
     {
-        fact = Regex.Replace(fact.Trim(), @"\s+", " ");
+        fact = Redactor.Clean(Regex.Replace(fact.Trim(), @"\s+", " "));
         if (fact.Length == 0) return;
         var all = OwnMemories();
         if (all.Any(x => x.Equals(fact, StringComparison.OrdinalIgnoreCase))) return;

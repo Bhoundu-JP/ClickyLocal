@@ -1,0 +1,22 @@
+[
+  { "in": "What time is it?", "out": "time" },
+  { "in": "hey clicky, what's the date today", "out": "date" },
+  { "in": "volume up", "out": "volume_up" },
+  { "in": "Turn the volume down please", "out": "volume_down" },
+  { "in": "set the volume to 30", "out": "volume_set 30" },
+  { "in": "mute", "out": "mute" },
+  { "in": "unmute the sound", "out": "unmute" },
+  { "in": "pause the music", "out": "play_pause" },
+  { "in": "next song", "out": "next" },
+  { "in": "previous track", "out": "previous" },
+  { "in": "set brightness to 70 percent", "out": "brightness_set 70" },
+  { "in": "lock my pc", "out": "lock" },
+  { "in": "open notepad", "out": "open Notepad" },
+  { "in": "Can you open Spotify?", "out": "open Spotify" },
+  { "in": "open chrome", "out": "open Google Chrome" },
+  { "in": "open youtube and search for songs", "out": "none" },
+  { "in": "open the file about taxes", "out": "none" },
+  { "in": "what time is it in London", "out": "none" },
+  { "in": "set the volume to 300", "out": "none" },
+  { "in": "why is my volume so low", "out": "none" }
+]

@@ -33,38 +33,65 @@ public sealed class Settings
     public string ApiKeyProtected { get; set; } = "";
 
     [JsonIgnore]
-    public bool UseApi => Provider == "api" || Provider == "builtin";
+    public bool UseApi => IsOnline || Provider == "builtin";
 
     [JsonIgnore]
-    public bool IsBuiltin => Provider == "builtin";
+    public bool IsBuiltin => Provider == "builtin" && !RouterEnabled;
 
     // True only when questions leave this PC.
     [JsonIgnore]
-    public bool IsOnline => Provider == "api";
+    public bool IsOnline => Provider == "api" || RouterEnabled;
 
     [JsonIgnore]
-    public string ApiKey
-    {
-        get
-        {
-            if (ApiKeyProtected.Length == 0) return "";
-            try { return System.Text.Encoding.UTF8.GetString(System.Security.Cryptography.ProtectedData.Unprotect(Convert.FromBase64String(ApiKeyProtected), null, System.Security.Cryptography.DataProtectionScope.CurrentUser)); }
-            catch { return ""; }
-        }
-        set
-        {
-            ApiKeyProtected = string.IsNullOrWhiteSpace(value) ? "" :
-                Convert.ToBase64String(System.Security.Cryptography.ProtectedData.Protect(System.Text.Encoding.UTF8.GetBytes(value.Trim()), null, System.Security.Cryptography.DataProtectionScope.CurrentUser));
-        }
-    }
+    public string ApiKey { get => Secret.Unprotect(ApiKeyProtected); set => ApiKeyProtected = Secret.Protect(value); }
 
     [JsonIgnore]
-    public string EngineLabel => IsBuiltin ? "Built-in AI" : UseApi ? "API" : "Ollama";
+    public string EngineLabel => RouterEnabled ? "Free router" : IsBuiltin ? "Built-in AI" : UseApi ? "API" : "Ollama";
 
     // Chrome extension link: Clicky listens only on this PC, and the extension proves it knows the secret before anything is allowed.
     public bool BrowserEnabled { get; set; } = true;
     public int BrowserPort { get; set; } = 47821;
-    public string BrowserToken { get; set; } = "";
+    public string BrowserTokenProtected { get; set; } = "";
+    [JsonIgnore]
+    public string BrowserToken { get => Secret.Unprotect(BrowserTokenProtected); set => BrowserTokenProtected = Secret.Protect(value); }
+
+    // ---------- features added from the Open Ultron gap list (see NOTICE) ----------
+
+    public bool InstantCommands { get; set; } = true;
+    public bool RedactSecrets { get; set; } = true;
+
+    // Free model router: tries each provider in order, then this PC.
+    public bool RouterEnabled { get; set; }
+    public System.Collections.Generic.List<RouterProvider> Router { get; set; } = new();
+
+    // Google. The client secret and refresh token are encrypted like the API key.
+    public bool GmailEnabled { get; set; }
+    public bool GmailSendEnabled { get; set; }
+    public bool CalendarEnabled { get; set; }
+    public bool CalendarWriteEnabled { get; set; }
+    public bool OnlineMayReadMail { get; set; }
+    public string GoogleClientId { get; set; } = "";
+    public string GoogleClientSecretProtected { get; set; } = "";
+    public string GoogleRefreshTokenProtected { get; set; } = "";
+
+    // Telegram bot, locked to one chat.
+    public bool TelegramEnabled { get; set; }
+    public string TelegramTokenProtected { get; set; } = "";
+    public long TelegramChatId { get; set; }
+    public bool DiscordEnabled { get; set; }
+    public string DiscordTokenProtected { get; set; } = "";
+    public string DiscordUserId { get; set; } = "";
+    public string DiscordChannelId { get; set; } = "";
+
+    public bool VoiceApproval { get; set; }
+    public bool VoiceStop { get; set; }
+    public bool ActionLogEnabled { get; set; }
+    public bool AppUsageEnabled { get; set; }
+    public bool MorningBrief { get; set; }
+    public string BriefTime { get; set; } = "08:00";
+    public string BriefSentOn { get; set; } = "";
+    public bool MaintenanceTools { get; set; }
+    public bool HideNameOnline { get; set; }
 
     // Memory, skills and plugins (attachable like in Claude)
     public bool MemoryEnabled { get; set; } = true;
@@ -101,6 +128,9 @@ public sealed class Settings
     // Say "Hey Clicky" to talk without a shortcut. The microphone is read on this PC only; nothing is kept or sent.
     public bool WakeWord { get; set; } = true;
 
+    // Remember questions and answers on this PC so the model can be fine-tuned on the good ones (see TraceLog.cs). Nothing leaves the PC.
+    public bool LearnFromChats { get; set; } = true;
+
     // Privacy
     public bool AllScreens { get; set; } = true;
     public bool DebugLog { get; set; } = true;
@@ -122,7 +152,22 @@ public sealed class Settings
 
     public static Settings Load()
     {
-        try { if (File.Exists(FilePath)) return JsonSerializer.Deserialize<Settings>(File.ReadAllText(FilePath)) ?? new Settings(); }
+        try
+        {
+            if (File.Exists(FilePath))
+            {
+                var json = File.ReadAllText(FilePath);
+                var loaded = JsonSerializer.Deserialize<Settings>(json) ?? new Settings();
+                // Older versions stored the Chrome bridge token as plain text. Encrypt it and rewrite the file once.
+                using var doc = JsonDocument.Parse(json);
+                if (doc.RootElement.TryGetProperty("BrowserToken", out var old) && old.GetString() is { Length: > 0 } token)
+                {
+                    if (loaded.BrowserTokenProtected.Length == 0) loaded.BrowserToken = token;
+                    loaded.Save();
+                }
+                return loaded;
+            }
+        }
         catch { }
         return new Settings();
     }
