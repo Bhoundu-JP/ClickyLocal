@@ -15,7 +15,9 @@ public static class ScreenGrab
 {
     const int MaxWidth = 1024;
 
-    public static List<Shot> CaptureAll(bool allScreens = true)
+    // With redaction on, secrets are blacked out before the picture is made. If the screen text can't be read
+    // and the AI is online, that screen is not captured at all.
+    public static List<Shot> CaptureAll(bool allScreens = true, Settings? redact = null)
     {
         var shots = new List<Shot>();
         var cursor = Cursor.Position;
@@ -26,6 +28,7 @@ public static class ScreenGrab
             if (!allScreens && !b.Contains(cursor)) continue;
             using var full = new Bitmap(b.Width, b.Height);
             using (var g = Graphics.FromImage(full)) g.CopyFromScreen(b.Location, Point.Empty, b.Size);
+            if (redact is { RedactSecrets: true } && !ScreenRedactor.Cover(full, redact) && redact.IsOnline) continue;
 
             double scale = Math.Min(1.0, (double)MaxWidth / b.Width);
             int w = (int)(b.Width * scale), h = (int)(b.Height * scale);
@@ -42,6 +45,6 @@ public static class ScreenGrab
             small.Save(ms, enc, ep);
             shots.Add(new Shot(i + 1, ms.ToArray(), b, w, h, b.Contains(cursor)));
         }
-        return shots.Count > 0 || allScreens ? shots : CaptureAll(true);
+        return shots.Count > 0 || allScreens ? shots : CaptureAll(true, redact);
     }
 }

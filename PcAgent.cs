@@ -58,9 +58,8 @@ public sealed class AgentOptions
 }
 
 // Lets the local model act on the PC through a fixed set of tools, asking first when an action is risky.
-public sealed class PcAgent
+public sealed partial class PcAgent
 {
-    static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(120) };
     static readonly object appsLock = new();
     static List<(string name, string appId)>? startApps;
 
@@ -89,6 +88,7 @@ public sealed class PcAgent
         @"search the web|look (it )?up|google it|clipboard|what i copied|battery|disk space|storage left|how much (ram|memory|space)|ram usage|cpu usage|uptime|what'?s using (my )?(ram|memory|cpu)|" +
         @"(pause|resume|stop) (the )?(music|song|track|video|playback|spotify)|next (song|track)|previous (song|track)|skip (this|the) (song|track)|spotify|app volume|volume of|" +
         @"(draft|write|compose) (me )?(an? |the )?(email|e-mail|message|reply|text|note|letter)|summari[sz]e (this|that|it|the clipboard|my clipboard|the page|the article|the file)|" +
+        @"e-?mails?|inbox|my calendar|meetings?|appointment|temp(orary)? files|startup apps?|apps did i use|" +
         @"what'?s on my (to-?do|task)|add .{1,60} to my (to-?do|task)|search (on )?google|google (for|search)|on google|in chrome|my (open )?tabs|in my browser)\b",
         RegexOptions.IgnoreCase);
 
@@ -117,6 +117,7 @@ public sealed class PcAgent
         bool background = opts?.Background == true;
         if (!background) { try { await Extras.EnsureMcpAsync(settings); } catch { } }
         var allowedPlugins = new HashSet<string>();
+        tainted = false;
         var system = SystemPrompt(question);
         if (background)
             system = persona.BuildSystemPrompt(null, false) + Extras.PromptBlock(settings, question, false) + Where() + opts!.ExtraSystem +
@@ -132,6 +133,7 @@ public sealed class PcAgent
             opts?.Cancel.ThrowIfCancellationRequested();
             var tools = Tools();
             foreach (var extra in Extras.ExtraTools(settings)) tools.Add(extra!.DeepClone());
+            foreach (var extra in FeatureTools()) tools.Add(extra.DeepClone());
             if (opts?.Tools != null)
             {
                 var keep = new JsonArray();
@@ -165,6 +167,7 @@ public sealed class PcAgent
                 try
                 {
                     if (opts?.Tools != null && !opts.Tools.Contains(name)) result = "That tool isn't available in a background job.";
+                    else if (await Guard(name, args) is { } refusal) result = refusal;
                     else if (Extras.IsExtraTool(name))
                     {
                         // Tools that come from a plugin act outside Clicky, so ask once per plugin.
@@ -181,7 +184,9 @@ public sealed class PcAgent
                 catch (Exception ex) { result = "Error: " + ex.Message; }
                 int cap = background || name is "read_webpage" or "web_lookup" ? 3500 : 1500;
                 if (result.Length > cap) result = result[..cap] + "\n[output cut]";
-                Log($"tool {name} {args.ToJsonString()} -> {result.Replace('\n', ' ')}");
+                Note($"tool {name} {args.ToJsonString()} -> {result.Replace('\n', ' ')}");
+                if (settings.ActionLogEnabled) ActionLog.Add(RemoteContext.Current != null ? "telegram" : "pc", name, args.ToJsonString(), result);
+                if (Untrusted.Contains(name)) tainted = true;
                 messages.Add(new JsonObject { ["role"] = "tool", ["tool_name"] = name, ["content"] = result });
             }
         }
@@ -190,29 +195,15 @@ public sealed class PcAgent
 
     async Task<JsonNode?> ChatAsync(JsonObject body, CancellationToken ct = default)
     {
-        bool api = settings.UseApi;
-        using var req = api ? ApiChat.BuildRequest(settings, body, false) : new HttpRequestMessage(HttpMethod.Post, settings.OllamaUrl.TrimEnd('/') + "/api/chat");
-        if (!api)
-        {
-            body["keep_alive"] ??= "30m";
-            req.Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
-        }
-        HttpResponseMessage resp;
-        try { resp = await Http.SendAsync(req, ct); }
-        catch (HttpRequestException) { throw new InvalidOperationException(api ? (settings.IsBuiltin ? "The built-in AI is still starting. Try again in a few seconds." : "Can't reach the API. Check your internet and the address in Settings.") : "Ollama isn't running. Start Ollama and try again."); }
+        var (resp, api) = await ModelGateway.SendAsync(settings, body, false, ct);
         using (resp)
         {
             var json = await resp.Content.ReadAsStringAsync(ct);
-            if (!resp.IsSuccessStatusCode) throw new InvalidOperationException(api ? ApiChat.ErrorText((int)resp.StatusCode, json) : $"Local model error {(int)resp.StatusCode}: {(json.Length > 200 ? json[..200] : json)}");
             return api ? ApiChat.ParseMessage(json) : JsonNode.Parse(json)?["message"];
         }
     }
 
-    void Log(string line)
-    {
-        if (!settings.DebugLog) return;
-        try { File.AppendAllText(Companion.LogFile, $"{DateTime.Now:T} agent: {line}\n"); } catch { }
-    }
+    void Note(string line) => Log.Write(settings, "agent: " + line);
 
     // ---------- tool definitions ----------
 
@@ -538,7 +529,7 @@ public sealed class PcAgent
             case "media_control": return SystemTools.Media(Str(a, "action"));
             case "set_app_volume": return SystemTools.SetAppVolume(Str(a, "app"), Int(a, "percent"));
 
-            default: return "Unknown tool: " + name;
+            default: return await FeatureAsync(name, a) ?? "Unknown tool: " + name;
         }
     }
 
@@ -565,6 +556,24 @@ public sealed class PcAgent
         catch { }
         return list;
     }
+
+    static readonly Dictionary<string, string> Aliases = new(StringComparer.OrdinalIgnoreCase)
+    { ["chrome"] = "Google Chrome", ["edge"] = "Microsoft Edge", ["vs code"] = "Visual Studio Code", ["vscode"] = "Visual Studio Code", ["explorer"] = "File Explorer" };
+
+    // The installed app that is clearly the one meant, or null. Used by instant commands, so no guessing here.
+    public static string? FindInstalled(string name)
+    {
+        List<(string name, string appId)> apps;
+        lock (appsLock) apps = startApps ??= LoadStartApps();
+        var wanted = Aliases.TryGetValue(name, out var alias) ? alias : name;
+        var exact = apps.FirstOrDefault(a => a.name.Equals(wanted, StringComparison.OrdinalIgnoreCase));
+        if (exact.name != null) return exact.name;
+        var word = new Regex(@"\b" + Regex.Escape(wanted) + @"\b", RegexOptions.IgnoreCase);
+        var close = apps.Where(a => word.IsMatch(a.name)).Select(a => a.name).Distinct().ToList();
+        return close.Count == 1 ? close[0] : null;
+    }
+
+    public static string OpenInstalled(string name) => OpenApp(name);
 
     static string OpenApp(string name)
     {

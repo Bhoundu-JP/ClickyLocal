@@ -68,7 +68,36 @@ public static class Program
         wake.Awake = on => notch.SetSession(on);
         wake.Level = v => notch.PushLevel(v);
         wake.Speak = t => app.Dispatcher.BeginInvoke(() => companion.SpeakOnly(t));
+        wake.Confirming = () => notch.Confirming;
+        wake.Approval = allowed => notch.Answer(allowed);
+        wake.Speaking = () => companion.IsSpeaking;
+        wake.StopRequested = () => app.Dispatcher.BeginInvoke(() => companion.StopSpeaking());
         settingsPages.wakeToggle = on => { if (on) wake.Start(); else wake.Stop(); };
+
+        TelegramBot.Init(settings,
+            (text, confirm) => app.Dispatcher.InvokeAsync(() => companion.AskRemoteAsync(text, confirm)).Task.Unwrap(),
+            companion.Confirm);
+        TelegramBot.Restart();
+        if (settings.AppUsageEnabled) AppUsage.Start();
+
+        // The morning brief: once a day, at or after the set time and before noon (the PC may start late).
+        var briefTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(30) };
+        briefTimer.Tick += async (_, _) =>
+        {
+            var now = DateTime.Now;
+            var today = now.ToString("yyyy-MM-dd");
+            if (!settings.MorningBrief || settings.BriefSentOn == today || game.Active || companion.IsBusy || now.Hour >= 12) return;
+            if (!TimeSpan.TryParse(settings.BriefTime, out var at) || now.TimeOfDay < at) return;
+            settings.BriefSentOn = today;
+            settings.Save();
+            string brief = "";
+            void Keep(string who, string text) => brief = text;
+            companion.Exchange += Keep;
+            await companion.AskAsync("give me my daily briefing");
+            companion.Exchange -= Keep;
+            await TelegramBot.Send(brief);
+        };
+        briefTimer.Start();
         game.Changed += on => { if (on) wake.Stop(); else wake.Start(); };
 
         void StartTalk()
@@ -139,6 +168,9 @@ public static class Program
             : $"Hold {settings.HotkeyLabel} and ask about your screen (Windows speech).");
         app.Run();
         tray.Visible = false;
+        briefTimer.Stop();
+        TelegramBot.Stop();
+        AppUsage.Stop();
         wake.Stop();
         WhisperServer.Stop();
         OllamaServer.Stop();
@@ -169,6 +201,11 @@ public static class Program
                 var items = UiLocator.Collect();
                 var hit = UiLocator.Lexical(UiLocator.StripLandmarks(topic[6..]), items);
                 System.IO.File.WriteAllText(outFile, $"items={items.Count} hit={(hit == null ? "none" : hit.Name + " at " + (int)hit.X + "," + (int)hit.Y)}");
+                return;
+            }
+            if (topic.StartsWith("eval:"))
+            {
+                System.IO.File.WriteAllText(outFile, EvalChecks.Run(topic[5..]));
                 return;
             }
             if (topic == "windows")

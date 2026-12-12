@@ -1,0 +1,133 @@
+using System;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Text.RegularExpressions;
+using NAudio.CoreAudioApi;
+
+namespace ClickyLocal;
+
+// Simple one-step commands skip the model. The approach, the filler stripping and the rule that patterns must match
+// the whole sentence are adapted from Open Ultron, src/ultron/server/ultron_brain.py (_INSTANT) and
+// server/assistant_tools.py (media keys), Apache 2.0. Anything unclear falls through to the model.
+public static class Instant
+{
+    public sealed record Command(string Action, int Number = 0, string Name = "");
+
+    const RegexOptions O = RegexOptions.IgnoreCase | RegexOptions.Compiled;
+    static readonly Regex Lead = new(@"^(?:\s*(?:(?:hey|ok|okay)\s+clicky|clicky|hey|please|can you|could you|would you|will you)\b[\s,]*)+", O);
+    static readonly Regex Tail = new(@"(?:[\s,]+(?:please|for me|now|thanks|thank you))*[\s.!?]*$", O);
+
+    static Regex R(string p) => new("^(?:" + p + ")$", O);
+
+    static readonly (Regex rx, string action)[] Patterns =
+    {
+        (R(@"what(?:'s| is)? (?:the )?time(?: is it)?(?: right now)?|what time is it|tell me the time|time"), "time"),
+        (R(@"what(?:'s| is) (?:the |today'?s )date(?: today)?|what day is (?:it|today)|what(?:'s| is) the day today|today'?s date"), "date"),
+        (R(@"(?:turn (?:the )?volume up|turn up (?:the )?volume|volume up|increase (?:the )?volume|louder)"), "volume_up"),
+        (R(@"(?:turn (?:the )?volume down|turn down (?:the )?volume|volume down|decrease (?:the )?volume|lower (?:the )?volume|quieter)"), "volume_down"),
+        (R(@"(?:set |change |put )?(?:the )?volume (?:to |at )?(\d{1,3})(?: ?%| percent)?"), "volume_set"),
+        (R(@"mute(?: (?:the )?(?:sound|audio|volume|pc))?"), "mute"),
+        (R(@"unmute(?: (?:the )?(?:sound|audio|volume|pc))?"), "unmute"),
+        (R(@"(?:pause|play|resume)(?: (?:the )?(?:music|song|video|media|playback))?"), "play_pause"),
+        (R(@"(?:next|skip)(?: (?:the |this )?(?:song|track|video))?|play (?:the )?next (?:song|track)"), "next"),
+        (R(@"(?:previous|last) (?:song|track|video)|play (?:the )?previous (?:song|track)"), "previous"),
+        (R(@"(?:set |change )?(?:the )?(?:screen )?brightness (?:to |at )?(\d{1,3})(?: ?%| percent)?"), "brightness_set"),
+        (R(@"brightness up|increase (?:the )?brightness|brighter"), "brightness_up"),
+        (R(@"brightness down|decrease (?:the )?brightness|dimmer|dim the screen"), "brightness_down"),
+        (R(@"lock (?:my |the )?(?:pc|computer|laptop|screen|system)"), "lock"),
+        (R(@"(?:open|launch|start)(?: up)? (?:the )?([a-z0-9][a-z0-9 .+#-]{1,40}?)(?: app)?"), "open"),
+    };
+
+    // Pure text matching, so it can be tested without touching the PC. findApp returns the installed app's name, or null.
+    public static Command? Match(string text, Func<string, string?> findApp)
+    {
+        var t = Tail.Replace(Lead.Replace(Vocab.Apply(text ?? "").Trim(), ""), "").Trim();
+        if (t.Length == 0 || t.Length > 60) return null;
+        foreach (var (rx, action) in Patterns)
+        {
+            var m = rx.Match(t);
+            if (!m.Success) continue;
+            if (action == "open")
+            {
+                var app = findApp(m.Groups[1].Value.Trim());
+                return app == null ? null : new Command("open", 0, app);
+            }
+            int n = m.Groups.Count > 1 && int.TryParse(m.Groups[1].Value, out var v) ? v : 0;
+            return n > 100 ? null : new Command(action, n);
+        }
+        return null;
+    }
+
+    public static string Run(Command c)
+    {
+        switch (c.Action)
+        {
+            case "time": return $"It's {DateTime.Now:h:mm tt}.";
+            case "date": return $"It's {DateTime.Now:dddd, d MMMM yyyy}.";
+            case "volume_up": return SystemActions.ChangeVolume(10);
+            case "volume_down": return SystemActions.ChangeVolume(-10);
+            case "volume_set": return SystemActions.SetVolume(c.Number);
+            case "mute": return SystemActions.Mute(true);
+            case "unmute": return SystemActions.Mute(false);
+            case "play_pause": case "next": case "previous": SystemTools.Media(c.Action); return "Done.";
+            case "brightness_set": return SystemActions.SetBrightness(c.Number);
+            case "brightness_up": return SystemActions.SetBrightness(SystemActions.Brightness() + 10);
+            case "brightness_down": return SystemActions.SetBrightness(SystemActions.Brightness() - 10);
+            case "lock": return SystemActions.Lock();
+            case "open": return PcAgent.OpenInstalled(c.Name);
+            default: return "I can't do that.";
+        }
+    }
+}
+
+public static class SystemActions
+{
+    [DllImport("user32.dll")] static extern bool LockWorkStation();
+
+    public static string Lock() => LockWorkStation() ? "Locking your PC." : "Windows didn't let me lock the PC.";
+
+    static T Speakers<T>(Func<AudioEndpointVolume, T> use)
+    {
+        using var devices = new MMDeviceEnumerator();
+        using var device = devices.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
+        return use(device.AudioEndpointVolume);
+    }
+
+    public static string SetVolume(int percent) => Speakers(v =>
+    {
+        v.MasterVolumeLevelScalar = Math.Clamp(percent, 0, 100) / 100f;
+        return $"Volume set to {Math.Clamp(percent, 0, 100)} percent.";
+    });
+
+    public static string ChangeVolume(int by) => SetVolume(Speakers(v => (int)Math.Round(v.MasterVolumeLevelScalar * 100)) + by);
+
+    public static string Mute(bool muted) => Speakers(v => { v.Mute = muted; return muted ? "Muted." : "Unmuted."; });
+
+    public static int Brightness()
+    {
+        try
+        {
+            using var search = new System.Management.ManagementObjectSearcher(@"root\wmi", "SELECT CurrentBrightness FROM WmiMonitorBrightness");
+            foreach (var o in search.Get()) return Convert.ToInt32(o["CurrentBrightness"]);
+        }
+        catch (System.Management.ManagementException) { }
+        return 50;
+    }
+
+    // Laptop screens answer to this. Most external monitors don't, and then Clicky says so.
+    public static string SetBrightness(int percent)
+    {
+        percent = Math.Clamp(percent, 0, 100);
+        try
+        {
+            using var search = new System.Management.ManagementObjectSearcher(@"root\wmi", "SELECT * FROM WmiMonitorBrightnessMethods");
+            foreach (System.Management.ManagementObject o in search.Get())
+            {
+                o.InvokeMethod("WmiSetBrightness", new object[] { (uint)1, (byte)percent });
+                return $"Brightness set to {percent} percent.";
+            }
+        }
+        catch (System.Management.ManagementException) { }
+        return "This screen doesn't let Windows change its brightness.";
+    }
+}

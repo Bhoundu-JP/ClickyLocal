@@ -52,7 +52,10 @@ About 6,000 lines of C# across 25 files, plus a Chrome extension.
 - **Browser bridge**: localhost only, mutual shared-secret proof, no password or payment fields.
 - **Plugins**: tools from a plugin ask once per plugin before they run.
 - **Memory files**: only files inside the memory folder can be opened.
-- **API key**: encrypted with Windows DPAPI for the current user.
+- **Keys and tokens**: encrypted with Windows DPAPI for the current user.
+- **Redaction**: every model request passes `ModelGateway`, which masks secrets first.
+- **Outside text**: after mail, calendar or web text is read, actions on the PC need approval.
+- **Telegram**: one paired chat only. Actions from the phone need approval on the PC, or a button in Telegram when the PC is locked.
 
 ## Known limits
 

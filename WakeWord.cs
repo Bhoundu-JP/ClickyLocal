@@ -26,7 +26,7 @@ public sealed class WakeWord : IDisposable
     double peak; int frames;
     long lastFrameTicks = Environment.TickCount64; int zeroWindows; double windowPeak;
     System.Threading.Timer? health;
-    static void Log(string s) { try { File.AppendAllText(Path.Combine(Settings.Folder, "wake.log"), $"{DateTime.Now:T} {s}" + Environment.NewLine); } catch { } }
+    static void Log(string s) { try { File.AppendAllText(Path.Combine(Settings.Folder, "wake.log"), $"{DateTime.Now:T} {Redactor.Clean(s)}" + Environment.NewLine); } catch { } }
 
     const int FrameMs = 50;
     const int BytesPerFrame = 16000 * 2 * FrameMs / 1000;
@@ -49,6 +49,19 @@ public sealed class WakeWord : IDisposable
     public Action<string>? Speak;
 
     public bool Running => wave != null;
+
+    // Voice approval: true while the Allow / Deny panel waits, and how to answer it.
+    public Func<bool>? Confirming;
+    public Action<bool>? Approval;
+    // Voice stop: true while Clicky is talking, and how to make it stop.
+    public Func<bool>? Speaking;
+    public Action? StopRequested;
+
+    // The yes and no phrases follow Open Ultron, src/ultron/server/ultron_brain.py (_YES, _NO), Apache 2.0.
+    static readonly Regex YesRx = new(@"^\W*(yes|yeah|yep|allow( it)?|ok(ay)?|sure|go ahead|confirm(ed)?|do it)\b[\s.!,]*(please|clicky)?[\s.!]*$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    static readonly Regex NoRx = new(@"^\W*(no|nope|nah|deny|cancel|stop|don'?t)\b[\s\w]{0,12}[\s.!]*$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    // "Clicky, stop": both words are needed, so Clicky's own voice from the speakers doesn't stop it.
+    static readonly Regex StopRx = new(@"\bclick(y|ie|ey)\b.{0,12}\b(stop|quiet|enough)\b|\b(stop|quiet|enough)\b.{0,12}\bclick(y|ie|ey)\b", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     public void Start()
     {
@@ -116,7 +129,11 @@ public sealed class WakeWord : IDisposable
         double r0 = Rms(frame, n);
         if (sessionActive) Level?.Invoke(blocked() || working ? 0 : r0); peak = Math.Max(peak, r0); windowPeak = Math.Max(windowPeak, r0); lastFrameTicks = Environment.TickCount64;
         if (++frames >= 40) { Log($"level peak={peak:0.0000} noise={noise:0.0000} thr={Math.Max(0.005, noise * 5):0.0000} blocked={blocked()} working={working}"); peak = 0; frames = 0; }
-        if (blocked() || working) { phrase.Clear(); preRoll.Clear(); inSpeech = false; loudRun = quietRun = 0; return; }
+        bool talking = Speaking?.Invoke() == true;
+        bool approving = settings.VoiceApproval && Confirming?.Invoke() == true && !talking;
+        bool stopping = settings.VoiceStop && talking;
+        if (stopping) { ListenForStop(frame, r0); return; }
+        if (!approving && (blocked() || working)) { phrase.Clear(); preRoll.Clear(); inSpeech = false; loudRun = quietRun = 0; return; }
 
         double rms = Rms(frame, n);
         // Quiet voices must still count: the speech threshold stays low however the room noise estimate drifts.
@@ -148,8 +165,42 @@ public sealed class WakeWord : IDisposable
             var data = phrase.ToArray();
             phrase.Clear(); inSpeech = false; loudRun = quietRun = 0;
             Log($"phrase ended, {data.Length / 32000.0:0.0}s");
-            if (data.Length >= 16000 * 2 * 6 / 10) { working = true; _ = Task.Run(() => Handle(data)); }
+            if (approving) _ = Task.Run(() => HandleApproval(data));
+            else if (data.Length >= 16000 * 2 * 6 / 10) { working = true; _ = Task.Run(() => Handle(data)); }
         }
+    }
+
+    async Task HandleApproval(byte[] pcm)
+    {
+        try
+        {
+            var text = (await WhisperServer.TranscribeAsync(pcm, "Yes. No.")).Trim();
+            if (Confirming?.Invoke() != true) return;
+            if (YesRx.IsMatch(text)) Approval?.Invoke(true);
+            else if (NoRx.IsMatch(text)) Approval?.Invoke(false);
+        }
+        catch (Exception ex) { Log("approval error: " + ex.Message); }
+    }
+
+    // While Clicky talks, short stretches of loud sound are checked for "Clicky, stop".
+    readonly List<byte> stopBuffer = new();
+    bool checkingStop;
+    void ListenForStop(byte[] frame, double level)
+    {
+        phrase.Clear(); preRoll.Clear(); inSpeech = false; loudRun = quietRun = 0;
+        stopBuffer.AddRange(frame);
+        int window = 16000 * 2 * 2; // two seconds, checked every second
+        if (stopBuffer.Count < window) return;
+        var data = stopBuffer.ToArray();
+        stopBuffer.RemoveRange(0, window / 2);
+        if (checkingStop || level < 0.01) return;
+        checkingStop = true;
+        _ = Task.Run(async () =>
+        {
+            try { if (StopRx.IsMatch(await WhisperServer.TranscribeAsync(data, "Clicky, stop."))) StopRequested?.Invoke(); }
+            catch (Exception ex) { Log("stop check error: " + ex.Message); }
+            finally { checkingStop = false; }
+        });
     }
 
     // A conversation: after "Hey Clicky", everything you say is a request until you stop, say goodbye, or 45 quiet seconds pass.

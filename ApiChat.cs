@@ -16,31 +16,39 @@ public static class ApiChat
     public static HttpRequestMessage BuildRequest(Settings s, JsonObject ollamaBody, bool stream)
     {
         if (!s.IsBuiltin && s.ApiKey.Length == 0) throw new InvalidOperationException(MissingKeyMessage);
+        return s.IsBuiltin
+            ? Build($"http://127.0.0.1:{LlamaServer.Port}/v1", "local", null, true, true, ollamaBody, stream)
+            : Build(s.ApiBaseUrl, s.ApiModel, s.ApiKey, s.ApiVision, false, ollamaBody, stream);
+    }
+
+    // One request to any OpenAI-compatible address.
+    public static HttpRequestMessage Build(string address, string model, string? key, bool vision, bool local, JsonObject ollamaBody, bool stream)
+    {
         var body = new JsonObject
         {
-            ["model"] = s.IsBuiltin ? "local" : s.ApiModel,
-            ["messages"] = ConvertMessages(s, ollamaBody["messages"] as JsonArray ?? new JsonArray()),
+            ["model"] = model,
+            ["messages"] = ConvertMessages(vision, ollamaBody["messages"] as JsonArray ?? new JsonArray()),
             ["stream"] = stream
         };
         var opts = ollamaBody["options"] as JsonObject;
         if (opts?["temperature"] is JsonNode t) body["temperature"] = t.DeepClone();
         // Some online models "think" first and spend part of the limit on it, leaving an empty answer, so give them room.
-        if (opts?["num_predict"] is JsonNode n) body["max_tokens"] = s.IsBuiltin ? n.GetValue<int>() : Math.Max(n.GetValue<int>(), 1500);
-        if (s.ApiBaseUrl.Contains("openrouter", StringComparison.OrdinalIgnoreCase)) body["reasoning"] = new JsonObject { ["enabled"] = false }; // answers 2 to 3 times faster; thinking was only slowing a spoken reply
+        if (opts?["num_predict"] is JsonNode n) body["max_tokens"] = local ? n.GetValue<int>() : Math.Max(n.GetValue<int>(), 1500);
+        if (address.Contains("openrouter", StringComparison.OrdinalIgnoreCase)) body["reasoning"] = new JsonObject { ["enabled"] = false }; // answers 2 to 3 times faster; thinking was only slowing a spoken reply
         if (ollamaBody["tools"] is JsonNode tools) body["tools"] = tools.DeepClone();
 
         // Accept the address with or without "/chat/completions" on the end.
-        var baseUrl = s.IsBuiltin ? $"http://127.0.0.1:{LlamaServer.Port}/v1" : s.ApiBaseUrl.Trim().TrimEnd('/');
+        var baseUrl = address.Trim().TrimEnd('/');
         if (baseUrl.EndsWith("/chat/completions", StringComparison.OrdinalIgnoreCase)) baseUrl = baseUrl[..^"/chat/completions".Length];
         var req = new HttpRequestMessage(HttpMethod.Post, baseUrl + "/chat/completions")
         {
             Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json")
         };
-        if (!s.IsBuiltin) req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", s.ApiKey);
+        if (!string.IsNullOrEmpty(key)) req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
         return req;
     }
 
-    static JsonArray ConvertMessages(Settings s, JsonArray messages)
+    static JsonArray ConvertMessages(bool vision, JsonArray messages)
     {
         var result = new JsonArray();
         var pendingIds = new Queue<string>();
@@ -86,7 +94,7 @@ public static class ApiChat
 
             if (role == "user" && m?["images"] is JsonArray images && images.Count > 0)
             {
-                if (s.ApiVision || s.IsBuiltin)
+                if (vision)
                 {
                     var parts = new JsonArray { new JsonObject { ["type"] = "text", ["text"] = content } };
                     foreach (var img in images)

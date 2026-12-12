@@ -25,9 +25,75 @@ public sealed class Companion
     // Questions about where something is must reach the pointer (the cursor buddy), not a plain text fact.
     static readonly Regex LocateRx = new(@"\b(where|point|pointing|cursor|crosser|show me where|which one|locate)\b", RegexOptions.IgnoreCase);
 
-    void DirectLog(string q, string source, string reply)
+    void DirectLog(string q, string source, string reply) => Log.Write(settings, $"q={q}\n  source={source} reply={reply}");
+
+    // Answers a request that did not need the model.
+    void Answer(string question, string source, string reply)
     {
-        try { if (settings.DebugLog) File.AppendAllText(LogPath, $"{DateTime.Now:T} q={q}\n  source={source} reply={reply}\n"); } catch { }
+        DirectLog(question, source, reply);
+        status(reply);
+        Exchange?.Invoke(question, reply);
+        SpeakText(reply);
+    }
+
+    // A request from the phone: the reply is returned instead of spoken.
+    public async Task<string> AskRemoteAsync(string question, Func<string, Task<bool>> confirm)
+    {
+        var remote = new RemoteContext { Confirm = confirm };
+        RemoteContext.Current = remote;
+        if (busy) return "I'm in the middle of something on the PC. Ask me again in a moment.";
+        await AskAsync(question);
+        return remote.Reply.Length > 0 ? remote.Reply : remote.Status;
+    }
+
+    // Instant commands, mail and calendar. Returns false when the request needs the normal path.
+    async Task<bool> HandleFastAsync(string question)
+    {
+        if (settings.InstantCommands)
+        {
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            var command = Instant.Match(question, PcAgent.FindInstalled);
+            if (command != null)
+            {
+                // Typed or spoken on the PC these run at once; from the phone, locking or opening apps still asks.
+                if (RemoteContext.Current is { } r && command.Action is "open" or "lock" && !await r.Confirm($"Telegram request: {command.Action} {command.Name}?"))
+                {
+                    Answer(question, "instant", "Okay, I won't.");
+                    return true;
+                }
+                var done = Instant.Run(command);
+                if (settings.ActionLogEnabled) ActionLog.Add(RemoteContext.Current != null ? "telegram" : "pc", "instant " + command.Action, command.Name, done);
+                Answer(question, $"instant in {clock.ElapsedMilliseconds} ms", done);
+                return true;
+            }
+        }
+        if (settings.AppUsageEnabled && AppUsageRx.IsMatch(question)) { Answer(question, "app-usage", AppUsage.Describe(question)); return true; }
+        if (settings.GmailEnabled || settings.CalendarEnabled)
+        {
+            try
+            {
+                var answer = await GoogleCommands.TryAsync(question, settings, prompt => claude.AskAsync(prompt, new List<Shot>()));
+                if (answer != null)
+                {
+                    // Mail text joins the conversation only when the model in use is allowed to see it.
+                    if (!settings.IsOnline || settings.OnlineMayReadMail) claude.AddHistory(question, answer);
+                    Answer(question, "google", answer);
+                    return true;
+                }
+            }
+            catch (Exception ex) { Answer(question, "google", "I couldn't reach Google. " + ex.Message); return true; }
+        }
+        return false;
+    }
+
+    static readonly Regex AppUsageRx = new(@"\b(what|which)\s+apps?\b.*\b(did i use|have i used)\b|\bapp usage\b|\bscreen time\b", RegexOptions.IgnoreCase);
+
+    // Today's meetings for the daily briefing, when the model is allowed to see them.
+    async Task<string> CalendarForBriefingAsync()
+    {
+        if (!settings.CalendarEnabled || !Google.Connected(settings) || (settings.IsOnline && !settings.OnlineMayReadMail)) return "";
+        try { return "\n" + Calendar.Describe(await Calendar.DayAsync(settings, DateTime.Now), DateTime.Now); }
+        catch (Exception ex) { Log.Write(settings, "briefing calendar: " + ex.Message); return ""; }
     }
     static readonly Regex PcInfoRx = new(@"\b(battery|charge|charging|disk space|storage|hard (disk|drive)|free space|how much (ram|memory|space)|ram|memory usage|cpu|processor|uptime|how long.*(on|running))\b", RegexOptions.IgnoreCase);
 
@@ -150,7 +216,9 @@ public sealed class Companion
 
     public Companion(Settings s, OverlayWindow o, Action<string> statusCallback)
     {
-        settings = s; overlay = o; status = statusCallback; claude = new LocalVisionClient(s);
+        settings = s; overlay = o; claude = new LocalVisionClient(s);
+        status = text => { if (RemoteContext.Current is { } r) r.Status = text; else statusCallback(text); };
+        Exchange += (_, reply) => { if (RemoteContext.Current is { } r) r.Reply = reply; };
         Attach(PiperTts.TryCreate(s.Voice));
         agent = new PcAgent(s, claude);
         JobManager.Finished += OnJobFinished;
@@ -168,7 +236,7 @@ public sealed class Companion
 
     void SpeakText(string text)
     {
-        if (!settings.Speak || text.Length == 0) return;
+        if (!settings.Speak || text.Length == 0 || RemoteContext.Current != null) return;
         ApplyVoiceSettings();
         if (piper != null) piper.Speak(ForSpeech(text));
         else
@@ -183,6 +251,7 @@ public sealed class Companion
     {
         async Task<bool> AskPermission(string what)
         {
+            if (RemoteContext.Current is { } r) return await r.Confirm(what);
             SpeakText("I need your okay for that.");
             return await Confirm(what);
         }
@@ -195,7 +264,7 @@ public sealed class Companion
         Exchange?.Invoke(question, spoken);
         TraceLog.Record(settings, question, spoken, "agent");
         SpeakText(spoken);
-        if (settings.DebugLog) File.AppendAllText(LogPath, $"{DateTime.Now:T} q={question}\n  source=agent reply={reply}\n");
+        DirectLog(question, "agent", reply);
     }
 
     static readonly Regex RememberRx = new(@"^\s*(?:(?:hey|ok|okay)\s+clicky[,\s]+)?(?:please\s+)?(?:remember|don't forget|do not forget|make a note|note down|note)\s+(?:that\s+)?(.+?)[.!]?\s*$", RegexOptions.IgnoreCase);
@@ -227,7 +296,7 @@ public sealed class Companion
         status(reply);
         Exchange?.Invoke(question, reply);
         SpeakText(reply);
-        if (settings.DebugLog) File.AppendAllText(LogPath, $"{DateTime.Now:T} q={question}\n  source=memory reply={reply}\n");
+        DirectLog(question, "memory", reply);
         return true;
     }
 
@@ -391,6 +460,7 @@ public sealed class Companion
     void OnReminderDue(Reminder r)
     {
         var text = $"Reminder: {r.Text}";
+        _ = TelegramBot.Send(text);
         status(text);
         Exchange?.Invoke("Reminder", text);
         SpeakText($"Reminder: {r.Text}");
@@ -430,6 +500,7 @@ public sealed class Companion
     {
         if (Noise(question)) { status("I didn't catch that. Say it again?"); return; }
         if (HandleFeedback(question)) return;
+        if (await HandleFastAsync(question)) return;
         if (!LocateRx.IsMatch(question) && PcFact(question) is { } fact) { DirectLog(question, "pc-fact", fact); status(fact); Exchange?.Invoke(question, fact); SpeakText(fact); return; }
         // "Find the Bennett folder" is done directly: search the PC, open File Explorer on the match.
         if (FindRx.IsMatch(question) && FindQuery(question).Length >= 2)
@@ -468,7 +539,7 @@ public sealed class Companion
                 SpeakText(assistReply);
                 return;
             }
-            if (briefing != null) { await RunAgentAsync(question, briefing); return; }
+            if (briefing != null) { await RunAgentAsync(question, briefing + await CalendarForBriefingAsync()); return; }
             if (HandleJobCommand(question) is { } jobReply)
             {
                 status(jobReply);
@@ -482,7 +553,7 @@ public sealed class Companion
                 return;
             }
             bool wantsLocation = UiLocator.HasIntent(question);
-            var shotsTask = Task.Run(() => ScreenGrab.CaptureAll(settings.AllScreens));
+            var shotsTask = Task.Run(() => ScreenGrab.CaptureAll(settings.AllScreens, settings));
             var itemsTask = Task.Run(() => wantsLocation ? UiLocator.Collect() : new List<UiLocator.Item>());
             var shots = await shotsTask;
             var items = await itemsTask;
@@ -534,7 +605,7 @@ public sealed class Companion
 
             // When the position is already known exactly, answer from the note alone; screenshots only distract a small model.
             // The reply streams in: each finished sentence is spoken and shown right away instead of after the whole answer.
-            StopSpeaking();
+            if (RemoteContext.Current == null) StopSpeaking();
             ApplyVoiceSettings();
             var shownSoFar = new System.Text.StringBuilder();
             void OnSentence(string sentence)
@@ -543,7 +614,7 @@ public sealed class Companion
                 if (clean.Length == 0) return;
                 shownSoFar.Append(shownSoFar.Length > 0 ? " " : "").Append(clean);
                 status(shownSoFar.ToString());
-                if (!settings.Speak) return;
+                if (!settings.Speak || RemoteContext.Current != null) return;
                 if (piper != null) piper.SpeakQueued(ForSpeech(clean));
                 else tts.SpeakAsync(ForSpeech(clean));
             }
@@ -552,13 +623,13 @@ public sealed class Companion
             var reply = await claude.AskAsync(question, skipShots ? new List<Shot>() : shots, hint, OnSentence);
             var (spoken, _) = LocalVisionClient.Parse(reply);
             bool gotAnswer = !string.IsNullOrWhiteSpace(spoken);
-            if (!gotAnswer) spoken = settings.Provider == "api" ? "The online AI model sent back nothing (it may be busy or rate-limited). Try again, or switch to Local AI from the engine menu." : "The AI sent back nothing. Please try again.";
-            status(spoken);
+            if (!gotAnswer) spoken = settings.IsOnline ? "The online AI model sent back nothing (it may be busy or rate-limited). Try again, or switch to Local AI from the engine menu." : "The AI sent back nothing. Please try again.";
+            status(settings.RouterEnabled ? spoken + "\n(answered by " + ModelGateway.LastProvider + ")" : spoken);
             Exchange?.Invoke(question, spoken);
             if (gotAnswer) TraceLog.Record(settings, question, spoken, "screen");
 
-            if (settings.DebugLog) File.AppendAllText(LogPath,$"{DateTime.Now:T} q={question}\n  source={source} phrases=[{string.Join(" | ", phrases)}] items={items.Count}\n  reply={reply}\n  targets=[{string.Join("; ", targets.Select(t => $"({t.x:0},{t.y:0}) {t.label}"))}]\n");
-            if (targets.Count > 0) await overlay.FlyToAsync(targets);
+            Log.Write(settings, $"q={question}\n  source={source} by={ModelGateway.LastProvider} phrases=[{string.Join(" | ", phrases)}] items={items.Count}\n  reply={reply}\n  targets=[{string.Join("; ", targets.Select(t => $"({t.x:0},{t.y:0}) {t.label}"))}]");
+            if (targets.Count > 0 && RemoteContext.Current == null) await overlay.FlyToAsync(targets);
         }
         catch (Exception ex) { status("Error: " + ex.Message); }
         finally { busy = false; }
