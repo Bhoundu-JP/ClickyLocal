@@ -35,7 +35,8 @@ public static class ApiChat
         // Some online models "think" first and spend part of the limit on it, leaving an empty answer, so give them room.
         if (opts?["num_predict"] is JsonNode n) body["max_tokens"] = local ? n.GetValue<int>() : Math.Max(n.GetValue<int>(), 1500);
         if (address.Contains("openrouter", StringComparison.OrdinalIgnoreCase)) body["reasoning"] = new JsonObject { ["enabled"] = false }; // answers 2 to 3 times faster; thinking was only slowing a spoken reply
-        if (ollamaBody["tools"] is JsonNode tools) body["tools"] = tools.DeepClone();
+        if (local && ollamaBody["tools"] is JsonArray { Count: > 0 } list) BuiltinTools.Apply(body, ollamaBody["messages"] as JsonArray ?? new JsonArray(), list);
+        else if (ollamaBody["tools"] is JsonNode tools) body["tools"] = tools.DeepClone();
 
         // Accept the address with or without "/chat/completions" on the end.
         var baseUrl = address.Trim().TrimEnd('/');

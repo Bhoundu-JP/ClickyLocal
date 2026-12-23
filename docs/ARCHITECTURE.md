@@ -58,6 +58,7 @@ C# source files in the project root, plus a Chrome extension.
 | `EvalChecks.cs` | Developer checks, cases in `eval/` |
 | `EvalSafety.cs` | Checks for the stop key, risk rules, hidden windows, real input and the MCP server |
 | `Safety.cs` | `Panic` (stop key), `Risk` (what asks first), `ScreenPrivacy` (what may be seen) |
+| `BuiltinTools.cs` | Gives the built-in AI its tools through the prompt, because its chat template has no tool support |
 | `Input.cs` | Sends mouse and keyboard input, marked as Clicky's own |
 | `Desktop.cs` | Shared steps for acting on the screen: check the app, find the control, act |
 | `ClickyMcpServer.cs` | MCP server on stdio and its Allow / Deny window |

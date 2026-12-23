@@ -24,7 +24,7 @@ jobs:
         run: |
           $failed = $false
           New-Item -ItemType Directory -Force "$env:APPDATA\ClickyLocal" | Out-Null
-          foreach ($topic in 'safety', 'mcp', 'instant', 'redact') {
+          foreach ($topic in 'safety', 'mcp', 'tools', 'instant', 'redact') {
             $result = "$env:APPDATA\ClickyLocal\selftest.txt"
             Remove-Item $result -ErrorAction SilentlyContinue
             $p = Start-Process .\out\ClickyLocal.exe -ArgumentList '--selftest-job', "eval:$topic" -PassThru

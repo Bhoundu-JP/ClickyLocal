@@ -136,9 +136,7 @@ public sealed partial class PcAgent
         for (int step = 0; step < (opts?.MaxSteps ?? 6); step++)
         {
             stop.ThrowIfCancellationRequested();
-            var tools = Tools();
-            foreach (var extra in Extras.ExtraTools(settings)) tools.Add(extra!.DeepClone());
-            foreach (var extra in FeatureTools()) tools.Add(extra.DeepClone());
+            var tools = AllTools();
             if (opts?.Tools != null)
             {
                 var keep = new JsonArray();
@@ -201,14 +199,55 @@ public sealed partial class PcAgent
         return "I ran out of steps before I could finish that.";
     }
 
-    async Task<JsonNode?> ChatAsync(JsonObject body, CancellationToken ct = default)
+    async Task<JsonNode?> ChatAsync(JsonObject body, CancellationToken ct = default, bool retry = false)
     {
         var (resp, api) = await ModelGateway.SendAsync(settings, body, false, ct);
         using (resp)
         {
             var json = await resp.Content.ReadAsStringAsync(ct);
-            return api ? ApiChat.ParseMessage(json) : JsonNode.Parse(json)?["message"];
+            var message = api ? ApiChat.ParseMessage(json) : JsonNode.Parse(json)?["message"];
+            bool builtin = api && resp.RequestMessage?.RequestUri is { IsLoopback: true, Port: LlamaServer.Port };
+            if (!builtin || message == null) return message;
+            var reply = BuiltinTools.Parse(message["content"]?.GetValue<string>() ?? "");
+            // The small model sometimes says it can't see or do something without trying. Ask once more.
+            if (!retry && body["messages"] is JsonArray sent && sent[^1]?["role"]?.GetValue<string>() == "user" && BuiltinTools.GaveUp(reply))
+            {
+                var again = (JsonObject)body.DeepClone();
+                var messages = (JsonArray)again["messages"]!;
+                messages.Add(reply.DeepClone());
+                messages.Add(new JsonObject { ["role"] = "user", ["content"] = "You can do this with a tool. Choose the right tool now." });
+                return await ChatAsync(again, ct, true);
+            }
+            return reply;
         }
+    }
+
+    // For the developer check: which tool the model picks first for a request. The tool is not run.
+    public async Task<string> FirstToolAsync(string question)
+    {
+        var message = await ChatAsync(new JsonObject
+        {
+            ["model"] = settings.Model, ["stream"] = false, ["think"] = false,
+            ["options"] = new JsonObject { ["temperature"] = 0.2, ["num_predict"] = 400 },
+            ["messages"] = new JsonArray { new JsonObject { ["role"] = "system", ["content"] = SystemPrompt(question) }, new JsonObject { ["role"] = "user", ["content"] = question } },
+            ["tools"] = AllTools()
+        });
+        return message?["tool_calls"]?[0]?["function"]?["name"]?.GetValue<string>() ?? "none";
+    }
+
+    static string ListFolder(string dir)
+    {
+        var entries = Directory.EnumerateFileSystemEntries(dir).Take(60)
+            .Select(e => (Directory.Exists(e) ? "[folder] " : "") + Path.GetFileName(e)).ToList();
+        return entries.Count == 0 ? "The folder is empty." : string.Join("\n", entries);
+    }
+
+    JsonArray AllTools()
+    {
+        var tools = Tools();
+        foreach (var extra in Extras.ExtraTools(settings)) tools.Add(extra!.DeepClone());
+        foreach (var extra in FeatureTools()) tools.Add(extra.DeepClone());
+        return tools;
     }
 
     void Note(string line) => Log.Write(settings, "agent: " + line);
@@ -418,14 +457,16 @@ public sealed partial class PcAgent
             case "list_files":
             {
                 var dir = ResolvePath(Str(a, "path"));
-                if (!Directory.Exists(dir)) return "That folder doesn't exist: " + dir;
-                var entries = Directory.EnumerateFileSystemEntries(dir).Take(60)
-                    .Select(e => (Directory.Exists(e) ? "[folder] " : "") + Path.GetFileName(e)).ToList();
-                return entries.Count == 0 ? "The folder is empty." : string.Join("\n", entries);
+                return Directory.Exists(dir) ? ListFolder(dir) : "That folder doesn't exist: " + dir;
             }
 
             case "find_and_show": return await Task.Run(() => FileFinder.FindAndShow(Str(a, "query"), Str(a, "folder"), Bool(a, "open_it"), ResolvePath));
             case "show_in_explorer": return FileFinder.ShowInExplorer(ResolvePath(Str(a, "path")));
+
+            // Searching a folder for its own name, or for everything, means "what is in it?".
+            case "find_files" when Str(a, "folder").Length > 0 && ResolvePath(Str(a, "folder")) is var inside && Directory.Exists(inside)
+                && (Str(a, "query").Trim() is "" or "*" or "*.*" || Str(a, "query").Trim().Equals(Path.GetFileName(inside.TrimEnd('\\', '/')), StringComparison.OrdinalIgnoreCase)):
+                return ListFolder(inside);
 
             case "find_files": return await Task.Run(() => FindFiles(Str(a, "query"), Str(a, "folder")));
 

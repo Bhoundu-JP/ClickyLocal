@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.Json.Nodes;
 using System.Threading;
 using System.Windows.Forms;
 
@@ -45,7 +46,73 @@ public static partial class EvalChecks
         Check("the stop key cancels what was running", before.IsCancellationRequested);
         Check("the next request starts clean", !Panic.Token.IsCancellationRequested);
 
+        // A program started by this Clicky counts as in use; one whose starter is another program does not.
+        using (var child = Process.Start(new ProcessStartInfo("ping.exe", "-n 20 127.0.0.1") { UseShellExecute = false, CreateNoWindow = true })!)
+        {
+            Check("an AI server owned by a running Clicky is left alone", LlamaServer.OwnerRunning(child));
+            child.Kill();
+        }
+        using (var self = Process.GetCurrentProcess()) Check("a program not started by Clicky is not owned by it", !LlamaServer.OwnerRunning(self));
+
         report.AppendLine($"safety: {run - failed} of {run} passed");
+        return report.ToString();
+    }
+
+    // The prompt and reply format that give the built-in AI its tools. No model needed.
+    static string ToolFormat()
+    {
+        var report = new StringBuilder();
+        int run = 0, failed = 0;
+        void Check(string what, bool ok) { run++; if (!ok) { failed++; report.AppendLine("FAIL: " + what); } }
+        var body = (JsonObject)JsonNode.Parse("""
+            {"options":{"num_predict":400},
+             "messages":[{"role":"system","content":"Be kind."},{"role":"user","content":"Read a.txt"},
+              {"role":"assistant","content":"","tool_calls":[{"function":{"name":"read_file","arguments":{"path":"a.txt"}}}]},
+              {"role":"tool","tool_name":"read_file","content":"hello"}],
+             "tools":[{"type":"function","function":{"name":"read_file","description":"Read a file.","parameters":{"type":"object","properties":{"path":{"type":"string"},"odd":{"type":["string","null"]}},"required":["path"]}}}]}
+            """)!;
+        string Sent(bool local) => ApiChat.Build("http://127.0.0.1:1/v1", "m", null, true, local, body, false).Content!.ReadAsStringAsync().GetAwaiter().GetResult();
+        var sent = JsonNode.Parse(Sent(true))!;
+        var messages = (JsonArray)sent["messages"]!;
+        var first = messages[0]!["content"]!.GetValue<string>();
+        Check("the tool is listed after the system prompt", first.StartsWith("Be kind.") && first.Contains("- read_file(path, optional odd): Read a file."));
+        Check("the tool result is passed on", messages[^1]!["content"]!.GetValue<string>() == "Tool result of read_file:\nhello");
+        Check("the earlier call is kept", messages[^2]!["content"]!.GetValue<string>() == """{"tool":"read_file","arguments":{"path":"a.txt"}}""");
+        Check("examples only use tools it has", !messages.ToJsonString().Contains("click_ui"));
+        Check("the reply is limited to the tools", sent["response_format"]!.ToJsonString().Contains("\"const\":\"read_file\"") && sent["tools"] == null);
+        var online = JsonNode.Parse(Sent(false))!;
+        Check("online models still get normal tools", online["tools"] is JsonArray && online["response_format"] == null);
+        var call = BuiltinTools.Parse("""{"tool":"open_app","arguments":{"name":"Notepad"}}""")["tool_calls"]?[0]?["function"];
+        Check("a tool call is read", call?["name"]?.GetValue<string>() == "open_app" && call["arguments"]?["name"]?.GetValue<string>() == "Notepad");
+        Check("an answer is read", BuiltinTools.Parse("""{"answer":"Paris."}""") is var a && a["tool_calls"] == null && a["content"]!.GetValue<string>() == "Paris.");
+        Check("a cut-off reply does nothing", BuiltinTools.Parse("""{"tool":"delete_path","argu""") is var cut && cut["tool_calls"] == null && !cut["content"]!.GetValue<string>().Contains('{'));
+        Check("a refusal is noticed", BuiltinTools.GaveUp(BuiltinTools.Parse("""{"answer":"I'm sorry, but I can't see that folder."}""")));
+        Check("a normal answer is not a refusal", !BuiltinTools.GaveUp(BuiltinTools.Parse("""{"answer":"Paris."}""")) && !BuiltinTools.GaveUp(BuiltinTools.Parse("""{"tool":"type_text","arguments":{"text":"I can't come"}}""")));
+        report.AppendLine($"tools: {run - failed} of {run} passed");
+        return report.ToString();
+    }
+
+    // Asks the configured model which tool it would use. Nothing is run, but the model must be available.
+    static string ToolChoice()
+    {
+        var report = new StringBuilder();
+        var settings = Settings.Load();
+        var agent = new PcAgent(settings, new LocalVisionClient(settings));
+        var cases = new (string Ask, string Tools)[]
+        {
+            ("How much battery is left?", "pc_info"), ("Read the file C:/Temp/meeting.txt and tell me when the meeting is", "read_file"), ("List the files in the folder C:/Temp", "list_files"),
+            ("Click the Start button", "click_ui"), ("Open Notepad", "open_app"), ("Scroll down", "scroll"), ("Highlight the search box", "draw_on_screen"), ("Press alt tab", "press_keys"),
+            ("Type hello world", "type_text"), ("What is the capital of France?", "none"), ("Delete the file C:/Temp/old.txt", "delete_path"), ("Close Chrome", "close_app"),
+            ("Make a folder called Trips in C:/Temp", "create_folder"), ("Drag the report file to the Archive folder", "drag_ui"), ("Search the web for train times to Delhi", "web_search web_lookup"), ("Thank you", "none"),
+        };
+        int right = 0;
+        foreach (var (ask, tools) in cases)
+        {
+            var got = agent.FirstToolAsync(ask).GetAwaiter().GetResult();
+            if (tools.Split(' ').Contains(got)) right++;
+            else report.AppendLine($"MISS: {ask} -> {got}, expected {tools}");
+        }
+        report.AppendLine($"agent: {right} of {cases.Length} right with {ModelGateway.LastProvider}");
         return report.ToString();
     }
 

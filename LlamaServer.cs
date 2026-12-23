@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Net.Http;
 using System.Threading.Tasks;
 
@@ -31,9 +32,10 @@ public static class LlamaServer
             if (!Installed) { status("The built-in AI files are missing. Reinstall Clicky."); return; }
             lock (gate)
             {
-                if (proc is not { HasExited: false })
+                // Another Clicky (for example one started by a different program) may own the server and only be
+                // slow to answer. Wait for it and never stop it.
+                if (proc is not { HasExited: false } && !KillStray())
                 {
-                    KillStray();
                     var args = $"-m \"{Path.Combine(Dir, "model.gguf")}\" --host 127.0.0.1 --port {Port} -c 8192 -np 1 --jinja --image-max-tokens 700";
                     var mm = Path.Combine(Dir, "mmproj.gguf");
                     if (File.Exists(mm)) args += $" --mmproj \"{mm}\"";
@@ -58,14 +60,44 @@ public static class LlamaServer
     }
 
     // Kills a llama-server left over from a crashed Clicky, so the port is free.
-    static void KillStray()
+    // Returns true when one belongs to a Clicky that is still running; that one is left alone.
+    static bool KillStray()
     {
+        bool inUse = false;
         try
         {
             foreach (var p in Process.GetProcessesByName("llama-server"))
-                try { if (string.Equals(p.MainModule?.FileName, Path.Combine(Dir, "llama-server.exe"), StringComparison.OrdinalIgnoreCase)) p.Kill(true); } catch { }
+                try
+                {
+                    if (!string.Equals(p.MainModule?.FileName, Path.Combine(Dir, "llama-server.exe"), StringComparison.OrdinalIgnoreCase)) continue;
+                    if (OwnerRunning(p)) inUse = true;
+                    else p.Kill(true);
+                }
+                catch { }
         }
         catch { }
+        return inUse;
+    }
+
+    // True when the process that started p is still running. Windows reuses process numbers, so a "parent" that is
+    // younger than its child is a different program. When this can't be read, the answer is yes, so nothing is killed.
+    public static bool OwnerRunning(Process p)
+    {
+        int parent;
+        try
+        {
+            using var search = new System.Management.ManagementObjectSearcher($"SELECT ParentProcessId FROM Win32_Process WHERE ProcessId={p.Id}");
+            using var found = search.Get();
+            parent = found.Cast<System.Management.ManagementObject>().Select(o => Convert.ToInt32(o["ParentProcessId"])).First();
+        }
+        catch (Exception) { return true; }
+        try
+        {
+            using var owner = Process.GetProcessById(parent);
+            return owner.ProcessName.Equals("ClickyLocal", StringComparison.OrdinalIgnoreCase) && owner.StartTime <= p.StartTime;
+        }
+        catch (ArgumentException) { return false; } // the owner has ended
+        catch (Exception) { return true; }
     }
 
     public static void Stop()
