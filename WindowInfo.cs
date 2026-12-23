@@ -41,6 +41,9 @@ public static class WindowInfo
         ["spotify"] = "Spotify", ["discord"] = "Discord", ["claude"] = "Claude", ["fdm"] = "Free Download Manager", ["blender"] = "Blender"
     };
 
+    // The "one app only" setting; titles of other apps and of password managers are left out.
+    static string Scope() => UiLocator.Scope();
+
     // Plain list of the apps that have a window, for a direct spoken answer.
     public static string SpokenOpenApps()
     {
@@ -59,6 +62,7 @@ public static class WindowInfo
                     if (t.Length == 0 || t == "Program Manager") return true;
                     var p = Proc(h);
                     if (p.Equals("ClickyLocal", StringComparison.OrdinalIgnoreCase) || p.Equals("TextInputHost", StringComparison.OrdinalIgnoreCase)) return true;
+                    if (!ScreenPrivacy.MayRead(h, Scope())) return true;
                     var name = Friendly.TryGetValue(p, out var f) ? f : (t.Length <= 30 ? t : p);
                     if (IsIconic(h)) name += " (minimized)";
                     if (h == fg) active = name;
@@ -80,7 +84,7 @@ public static class WindowInfo
         {
             var fg = GetForegroundWindow();
             string fgTitle = Title(fg), fgProc = Proc(fg);
-            if (fgProc.Equals("ClickyLocal", StringComparison.OrdinalIgnoreCase)) fgTitle = "";
+            if (fgProc.Equals("ClickyLocal", StringComparison.OrdinalIgnoreCase) || !ScreenPrivacy.MayRead(fg, Scope())) fgTitle = "";
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var list = new List<string>();
             EnumWindows((h, _) =>
@@ -95,6 +99,7 @@ public static class WindowInfo
                     if (t.Length == 0 || t == "Program Manager") return true;
                     var p = Proc(h);
                     if (p.Equals("ClickyLocal", StringComparison.OrdinalIgnoreCase) || p.Equals("TextInputHost", StringComparison.OrdinalIgnoreCase)) return true;
+                    if (!ScreenPrivacy.MayRead(h, Scope())) return true;
                     var item = (t.Length > 60 ? t[..60] : t) + " [" + p + "]" + (IsIconic(h) ? " (minimized)" : "");
                     if (seen.Add(item) && list.Count < 14) list.Add(item);
                 }

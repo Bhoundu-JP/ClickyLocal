@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Net.Http;
 using System.Text;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -45,10 +44,7 @@ public sealed class LocalVisionClient
             (extras ? Extras.PromptBlock(settings, question, false) : "");
     }
 
-    static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(180) };
     readonly Settings settings;
-
-    string Endpoint => settings.OllamaUrl.TrimEnd('/') + "/api/chat";
     readonly List<(string role, string text)> history = new();
 
     public LocalVisionClient(Settings s) { settings = s; }
@@ -165,29 +161,9 @@ public sealed class LocalVisionClient
 
     async Task<string> StreamChatAsync(JsonObject body, Action<string> onSentence)
     {
-        bool api = settings.UseApi;
-        HttpRequestMessage req;
-        if (api) req = ApiChat.BuildRequest(settings, body, true);
-        else
-        {
-            body["keep_alive"] ??= "30m";
-            req = new HttpRequestMessage(HttpMethod.Post, Endpoint)
-            {
-                Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json")
-            };
-        }
-        HttpResponseMessage resp;
-        try { resp = await Http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead); }
-        catch (HttpRequestException) { throw new InvalidOperationException(api ? (settings.IsBuiltin ? "The built-in AI is still starting. Try again in a few seconds." : "Can't reach the API. Check your internet and the address in Settings.") : "Ollama isn't running. Start Ollama and try again."); }
-        finally { req.Dispose(); }
-
+        var (resp, api) = await ModelGateway.SendAsync(settings, body, true);
         using (resp)
         {
-            if (!resp.IsSuccessStatusCode)
-            {
-                var err = await resp.Content.ReadAsStringAsync();
-                throw new InvalidOperationException(api ? ApiChat.ErrorText((int)resp.StatusCode, err) : $"Local model error {(int)resp.StatusCode}: {Trim(err)}");
-            }
             using var reader = new System.IO.StreamReader(await resp.Content.ReadAsStreamAsync());
             var all = new StringBuilder();
             var pending = new StringBuilder();
@@ -224,28 +200,13 @@ public sealed class LocalVisionClient
 
     async Task<string> PostChatAsync(JsonObject body)
     {
-        bool api = settings.UseApi;
-        using var req = api ? ApiChat.BuildRequest(settings, body, false) : new HttpRequestMessage(HttpMethod.Post, Endpoint);
-        if (!api)
-        {
-            body["keep_alive"] ??= "30m";
-            req.Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
-        }
-
-        HttpResponseMessage resp;
-        try { resp = await Http.SendAsync(req); }
-        catch (HttpRequestException) { throw new InvalidOperationException(api ? (settings.IsBuiltin ? "The built-in AI is still starting. Try again in a few seconds." : "Can't reach the API. Check your internet and the address in Settings.") : "Ollama isn't running. Start Ollama and try again."); }
-
+        var (resp, api) = await ModelGateway.SendAsync(settings, body, false);
         using (resp)
         {
             var json = await resp.Content.ReadAsStringAsync();
-            if (!resp.IsSuccessStatusCode)
-                throw new InvalidOperationException(api ? ApiChat.ErrorText((int)resp.StatusCode, json) : $"Local model error {(int)resp.StatusCode}: {Trim(json)}");
             return (api ? ApiChat.ParseMessage(json) : JsonNode.Parse(json)?["message"])?["content"]?.GetValue<string>() ?? "";
         }
     }
-
-    static string Trim(string s) => s.Length > 300 ? s[..300] : s;
 
     static readonly Regex PointRx = new(@"\[POINT:(\d+),(\d+)(?::([^:\]]*))?(?::screen(\d+))?\]", RegexOptions.IgnoreCase);
 

@@ -1,0 +1,36 @@
+name: Build and check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 9.0.x
+      - run: dotnet build -c Release -warnaserror -o out
+      # Only the checks that need no screen, microphone, model or network.
+      - name: Run checks
+        shell: pwsh
+        run: |
+          $failed = $false
+          New-Item -ItemType Directory -Force "$env:APPDATA\ClickyLocal" | Out-Null
+          foreach ($topic in 'safety', 'mcp', 'tools', 'instant', 'redact') {
+            $result = "$env:APPDATA\ClickyLocal\selftest.txt"
+            Remove-Item $result -ErrorAction SilentlyContinue
+            $p = Start-Process .\out\ClickyLocal.exe -ArgumentList '--selftest-job', "eval:$topic" -PassThru
+            if (-not $p.WaitForExit(60000)) { $p.Kill(); Write-Host "$topic timed out"; $failed = $true; continue }
+            $text = if (Test-Path $result) { Get-Content $result -Raw } else { '' }
+            Write-Host $text
+            if ($text -notmatch '(\d+) of (\d+) passed' -or $Matches[1] -ne $Matches[2]) { $failed = $true }
+          }
+          if ($failed) { exit 1 }

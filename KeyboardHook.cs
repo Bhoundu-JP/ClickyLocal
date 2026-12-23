@@ -16,6 +16,10 @@ public sealed class KeyboardHook : IDisposable
     public event Action? PttDown;
     public event Action? PttUp;
     public event Action? DoubleTapCtrl;
+    public event Action? EscTwice;
+
+    bool escHeld;
+    DateTime lastEsc = DateTime.MinValue;
 
     bool extraSeen, otherKey;
     DateTime ctrlDownAt, lastTap = DateTime.MinValue;
@@ -56,7 +60,8 @@ public sealed class KeyboardHook : IDisposable
     // Handlers run later on the interface thread, so this callback returns at once and Windows never times it out.
     void Raise(Action? a) { if (a == null) return; if (ui != null) ui.Post(_ => a(), null); else a(); }
 
-    bool BothHeld() => Mode switch { "Ctrl+Shift" => ctrl && shift, "Alt+Shift" => alt && shift, _ => ctrl && alt };
+    // An empty mode turns push-to-talk off; only the stop key is watched then.
+    bool BothHeld() => Mode switch { "" => false, "Ctrl+Shift" => ctrl && shift, "Alt+Shift" => alt && shift, _ => ctrl && alt };
 
     IntPtr Callback(int nCode, IntPtr wParam, IntPtr lParam)
     {
@@ -66,6 +71,17 @@ public sealed class KeyboardHook : IDisposable
             int vk = Marshal.ReadInt32(lParam);
             bool down = msg == Native.WM_KEYDOWN || msg == Native.WM_SYSKEYDOWN;
             bool up = msg == Native.WM_KEYUP || msg == Native.WM_SYSKEYUP;
+            // Esc twice within a second. Keys that Clicky sends itself carry our tag and don't count.
+            if (vk == 0x1B && (down || up) && Marshal.ReadIntPtr(lParam, 16) != Input.Tag)
+            {
+                if (down && !escHeld)
+                {
+                    var at = DateTime.UtcNow;
+                    if ((at - lastEsc).TotalMilliseconds < 1000) { lastEsc = DateTime.MinValue; Raise(EscTwice); }
+                    else lastEsc = at;
+                }
+                escHeld = down;
+            }
             if (down || up)
             {
                 if (!(vk is 0xA0 or 0xA1 or 0x10 or 0xA2 or 0xA3 or 0x11 or 0xA4 or 0xA5 or 0x12)) { if (ctrl && !Held(0x11)) ctrl = false; if (alt && !Held(0x12)) alt = false; if (shift && !Held(0x10)) shift = false; }
@@ -85,12 +101,7 @@ public sealed class KeyboardHook : IDisposable
                     else lastTap = now;
                 }
 
-                bool both = Mode switch
-                {
-                    "Ctrl+Shift" => ctrl && shift,
-                    "Alt+Shift" => alt && shift,
-                    _ => ctrl && alt
-                };
+                bool both = BothHeld();
                 // Holding the third modifier key during the push-to-talk hold switches it to dictation.
                 bool third = Mode switch { "Ctrl+Shift" => alt, "Alt+Shift" => ctrl, _ => shift };
                 if (both && !active) { active = true; extraSeen = third; Raise(PttDown); }

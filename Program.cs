@@ -13,6 +13,23 @@ public static class Program
     public static void Main()
     {
         var cli = Environment.GetCommandLineArgs();
+
+        // CLI mode: run a single command and exit
+        int cliIndex = Array.IndexOf(cli, "--cli");
+        if (cliIndex > 0 && cliIndex + 1 < cli.Length)
+        {
+            RunCli(cli[cliIndex + 1]);
+            return;
+        }
+
+        // MCP server mode: run as stdio MCP server
+        int mcpIndex = Array.IndexOf(cli, "--mcp");
+        if (mcpIndex > 0)
+        {
+            RunMcpServer();
+            return;
+        }
+
         int selfTest = Array.IndexOf(cli, "--selftest-job");
         if (selfTest > 0 && selfTest + 1 < cli.Length) { SelfTestJob(cli[selfTest + 1]); return; }
 
@@ -29,6 +46,8 @@ public static class Program
         overlay.ApplySettings(settings);
         NotchWindow notch = null!;
         using var hook = new KeyboardHook { Mode = settings.Hotkey };
+        UiLocator.Scope = () => settings.PrivateApp;
+        Desktop.Draw = (shape, area) => app.Dispatcher.BeginInvoke(() => overlay.Draw(shape, area));
         var recorder = new Recorder();
 
         void Say(string t) => notch?.SetStatus(t);
@@ -68,7 +87,41 @@ public static class Program
         wake.Awake = on => notch.SetSession(on);
         wake.Level = v => notch.PushLevel(v);
         wake.Speak = t => app.Dispatcher.BeginInvoke(() => companion.SpeakOnly(t));
+        wake.Confirming = () => notch.Confirming;
+        wake.Approval = allowed => notch.Answer(allowed);
+        wake.Speaking = () => companion.IsSpeaking;
+        wake.StopRequested = () => app.Dispatcher.BeginInvoke(() => companion.StopSpeaking());
         settingsPages.wakeToggle = on => { if (on) wake.Start(); else wake.Stop(); };
+
+        TelegramBot.Init(settings,
+            (text, confirm) => app.Dispatcher.InvokeAsync(() => companion.AskRemoteAsync(text, confirm)).Task.Unwrap(),
+            companion.Confirm);
+        TelegramBot.Restart();
+        DiscordBot.Init(settings,
+            (text, confirm) => app.Dispatcher.InvokeAsync(() => companion.AskRemoteAsync(text, confirm, "Discord")).Task.Unwrap(),
+            companion.Confirm);
+        DiscordBot.Restart();
+        if (settings.AppUsageEnabled) AppUsage.Start();
+
+        // The morning brief: once a day, at or after the set time and before noon (the PC may start late).
+        var briefTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(30) };
+        briefTimer.Tick += async (_, _) =>
+        {
+            var now = DateTime.Now;
+            var today = now.ToString("yyyy-MM-dd");
+            if (!settings.MorningBrief || settings.BriefSentOn == today || game.Active || companion.IsBusy || now.Hour >= 12) return;
+            if (!TimeSpan.TryParse(settings.BriefTime, out var at) || now.TimeOfDay < at) return;
+            settings.BriefSentOn = today;
+            settings.Save();
+            string brief = "";
+            void Keep(string who, string text) => brief = text;
+            companion.Exchange += Keep;
+            await companion.AskAsync("give me my daily briefing");
+            companion.Exchange -= Keep;
+            await TelegramBot.Send(brief);
+            await DiscordBot.Send(brief);
+        };
+        briefTimer.Start();
         game.Changed += on => { if (on) wake.Stop(); else wake.Start(); };
 
         void StartTalk()
@@ -109,6 +162,15 @@ public static class Program
             await companion.AskAsync(text);
         }
 
+        // Esc twice stops the agent, background jobs, speech and any open question.
+        hook.EscTwice += () => { if (settings.EscStop) Panic.Trigger(); };
+        Panic.Stopped += () => app.Dispatcher.BeginInvoke(() =>
+        {
+            companion.StopSpeaking();
+            notch.Answer(false);
+            Say("Stopped.");
+        });
+
         hook.PttDown += StartTalk;
         hook.PttUp += StopTalk;
         hook.DoubleTapCtrl += () => app.Dispatcher.BeginInvoke(() => notch.ShowChatInput());
@@ -139,6 +201,10 @@ public static class Program
             : $"Hold {settings.HotkeyLabel} and ask about your screen (Windows speech).");
         app.Run();
         tray.Visible = false;
+        briefTimer.Stop();
+        TelegramBot.Stop();
+        DiscordBot.Stop();
+        AppUsage.Stop();
         wake.Stop();
         WhisperServer.Stop();
         OllamaServer.Stop();
@@ -162,6 +228,18 @@ public static class Program
                 var sw = System.Diagnostics.Stopwatch.StartNew();
                 var res = FileFinder.Search(topic[5..], null, s => s);
                 System.IO.File.WriteAllText(outFile, $"{sw.ElapsedMilliseconds} ms\n" + string.Join("\n", res));
+                return;
+            }
+            if (topic.StartsWith("point:"))
+            {
+                var items = UiLocator.Collect();
+                var hit = UiLocator.Lexical(UiLocator.StripLandmarks(topic[6..]), items);
+                System.IO.File.WriteAllText(outFile, $"items={items.Count} hit={(hit == null ? "none" : hit.Name + " at " + (int)hit.X + "," + (int)hit.Y)}");
+                return;
+            }
+            if (topic.StartsWith("eval:"))
+            {
+                System.IO.File.WriteAllText(outFile, EvalChecks.Run(topic[5..]));
                 return;
             }
             if (topic == "windows")
@@ -194,7 +272,7 @@ public static class Program
             {
                 // Runs one request through the normal tool-using agent (foreground settings) and records the answer.
                 var agent = new PcAgent(settings, new LocalVisionClient(settings));
-                var reply = agent.RunAsync(topic[4..], _ => Task.FromResult(true), _ => { }).GetAwaiter().GetResult();
+                var reply = agent.RunAsync(topic[4..], Consent.AskAsync, _ => { }).GetAwaiter().GetResult();
                 System.IO.File.WriteAllText(outFile, reply);
                 return;
             }
@@ -274,5 +352,67 @@ public static class Program
             System.IO.File.WriteAllText(outFile, $"status: {job.Status}\nprogress: {job.Progress}\nfile: {job.ArtifactPath}\n\n{job.Result}");
         }
         catch (Exception ex) { System.IO.File.WriteAllText(outFile, "error: " + ex); }
+        }
+
+    // "ClickyLocal.exe --cli <command>" runs one request and prints the answer.
+    // Risky actions open an Allow / Deny window; they are never approved automatically.
+    static void RunCli(string command)
+    {
+        var settings = Headless();
+        settings.AskBeforeRisky = true;
+        var agent = new PcAgent(settings, new LocalVisionClient(settings));
+        Console.WriteLine(WithStopKey(settings, () => agent.RunAsync(command, Consent.AskAsync, _ => { })));
+    }
+
+    // "ClickyLocal.exe --mcp" lets another AI program connect. Off unless switched on in Settings.
+    static void RunMcpServer()
+    {
+        if (!Settings.Load().McpEnabled)
+        {
+            Console.Error.WriteLine("Clicky's MCP server is off. Switch it on in Settings > Features.");
+            Environment.ExitCode = 1;
+            return;
+        }
+        var settings = Headless();
+        WithStopKey(settings, async () =>
+        {
+            var utf8 = new System.Text.UTF8Encoding(false);
+            using var input = new System.IO.StreamReader(Console.OpenStandardInput(), utf8);
+            using var output = new System.IO.StreamWriter(Console.OpenStandardOutput(), utf8) { AutoFlush = true };
+            await new ClickyMcpServer(settings, input, output, Consent.AskAsync).RunAsync();
+            return "";
+        });
+    }
+
+    static Settings Headless()
+    {
+        var settings = Settings.Load();
+        Bundle.EnsureUnpacked();
+        Extras.SeedBuiltIns();
+        Profile.Seed(settings);
+        Vocab.Seed();
+        UiLocator.Scope = () => settings.PrivateApp;
+        ForegroundTracker.Start();
+        OllamaServer.EnsureAsync(settings, _ => { }).GetAwaiter().GetResult();
+        return settings;
+    }
+
+    // Runs work on a background thread while this one answers the keyboard hook, so Esc twice works.
+    static string WithStopKey(Settings settings, Func<Task<string>> work)
+    {
+        var app = new System.Windows.Application { ShutdownMode = System.Windows.ShutdownMode.OnExplicitShutdown };
+        using var hook = new KeyboardHook { Mode = "" };
+        hook.EscTwice += () => { if (settings.EscStop) Panic.Trigger(); };
+        var result = "";
+        app.Startup += async (_, _) =>
+        {
+            hook.Start();
+            try { result = await Task.Run(work); }
+            catch (OperationCanceledException) { result = "Stopped."; }
+            catch (Exception ex) { result = "Error: " + ex.Message; Console.Error.WriteLine(result); }
+            app.Shutdown();
+        };
+        app.Run();
+        return result;
     }
 }
