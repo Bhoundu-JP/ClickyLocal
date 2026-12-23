@@ -10,7 +10,6 @@ using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
-using System.Windows.Forms;
 using NAudio.CoreAudioApi;
 
 namespace ClickyLocal;
@@ -63,12 +62,10 @@ public sealed partial class PcAgent
     static readonly object appsLock = new();
     static List<(string name, string appId)>? startApps;
 
-    [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
-    [DllImport("user32.dll")] static extern void mouse_event(uint flags, int dx, int dy, uint data, UIntPtr extra);
-
     readonly Settings settings;
     readonly LocalVisionClient persona;
     Func<string, Task<bool>> confirm = _ => Task.FromResult(false);
+    CancellationToken stop;
 
     public PcAgent(Settings s, LocalVisionClient p) { settings = s; persona = p; }
 
@@ -78,7 +75,7 @@ public sealed partial class PcAgent
         @"^\s*(?:(?:hey|ok|okay)\s+clicky[,\s]+)?(?:(?:please|can you|could you|would you|will you|i want you to|i need you to|go ahead and)\s+)*" +
         @"(open|launch|start up|start|run|execute|close|quit|exit|kill|type|write|press|hit|click|double click|create|make a(?:\s+new)?\s+(?:folder|file)|new folder|" +
         @"(?:find|locate|search for|look for|where is|where's|show me|open) .{0,60}\b(?:file|folder|document|pdf|photo|picture|image|video|spreadsheet|presentation|doc|docx|xlsx|pptx)s?|delete|remove|move|copy|rename|find (?:the |my )?(?:file|folder|document)s?|search for (?:the |my )?(?:file|folder)s?|list (?:the )?(?:files|folders)|" +
-        @"show me (?:the )?(?:files|folders)|play|mute|unmute|turn (?:up|down|on|off)|set the volume|volume|lock|minimi[sz]e|maximi[sz]e|go to|visit|browse|google|" +
+        @"show me (?:the )?(?:files|folders)|play|mute|unmute|turn (?:up|down|on|off)|set the volume|volume|lock|minimi[sz]e|maximi[sz]e|go to|visit|browse|google|scroll|drag|circle|highlight|draw|" +
         @"search (?:google |the web |online )?for|look up|shut ?down|restart|reboot|put the pc to sleep|take a screenshot)\b",
         RegexOptions.IgnoreCase);
 
@@ -113,7 +110,15 @@ public sealed partial class PcAgent
 
     public async Task<string> RunAsync(string question, Func<string, Task<bool>> confirmCallback, Action<string> progress, AgentOptions? opts = null)
     {
-        confirm = confirmCallback;
+        // Esc twice cancels this run, including one that is waiting for an Allow or Deny answer.
+        using var link = CancellationTokenSource.CreateLinkedTokenSource(Panic.Token, opts?.Cancel ?? default);
+        stop = link.Token;
+        confirm = async what =>
+        {
+            var ok = await confirmCallback(what);
+            stop.ThrowIfCancellationRequested();
+            return ok;
+        };
         bool background = opts?.Background == true;
         if (!background) { try { await Extras.EnsureMcpAsync(settings); } catch { } }
         var allowedPlugins = new HashSet<string>();
@@ -130,7 +135,7 @@ public sealed partial class PcAgent
 
         for (int step = 0; step < (opts?.MaxSteps ?? 6); step++)
         {
-            opts?.Cancel.ThrowIfCancellationRequested();
+            stop.ThrowIfCancellationRequested();
             var tools = Tools();
             foreach (var extra in Extras.ExtraTools(settings)) tools.Add(extra!.DeepClone());
             foreach (var extra in FeatureTools()) tools.Add(extra.DeepClone());
@@ -152,7 +157,7 @@ public sealed partial class PcAgent
                 ["messages"] = messages.DeepClone(),
                 ["tools"] = tools
             };
-            var message = await ChatAsync(body, opts?.Cancel ?? default);
+            var message = await ChatAsync(body, stop);
             var calls = message?["tool_calls"] as JsonArray;
             if (calls == null || calls.Count == 0) return message?["content"]?.GetValue<string>()?.Trim() ?? "";
 
@@ -162,11 +167,13 @@ public sealed partial class PcAgent
                 var fn = call?["function"];
                 var name = fn?["name"]?.GetValue<string>() ?? "";
                 var args = fn?["arguments"] as JsonObject ?? new JsonObject();
+                stop.ThrowIfCancellationRequested();
                 progress(Describe(name, args) + "...");
                 string result;
                 try
                 {
                     if (opts?.Tools != null && !opts.Tools.Contains(name)) result = "That tool isn't available in a background job.";
+                    else if (settings.DryRun && !ReadOnlyTools.Contains(name)) result = await DryRunAsync(name, args);
                     else if (await Guard(name, args) is { } refusal) result = refusal;
                     else if (Extras.IsExtraTool(name))
                     {
@@ -181,6 +188,7 @@ public sealed partial class PcAgent
                     }
                     else result = await ExecuteAsync(name, args);
                 }
+                catch (OperationCanceledException) when (stop.IsCancellationRequested) { throw; }
                 catch (Exception ex) { result = "Error: " + ex.Message; }
                 int cap = background || name is "read_webpage" or "web_lookup" ? 3500 : 1500;
                 if (result.Length > cap) result = result[..cap] + "\n[output cut]";
@@ -252,7 +260,10 @@ public sealed partial class PcAgent
         Tool("set_mute", "Mute or unmute the PC's speakers.", ("muted", "boolean", "true to mute, false to unmute")),
         Tool("type_text", "Type text into the app the user is currently using.", ("text", "string", "The text to type")),
         Tool("press_keys", "Press a key or shortcut in the app the user is currently using.", ("keys", "string", "For example enter, ctrl+s, alt+f4, f5")),
-        Tool("click_ui", "Click a button or control that is visible on the screen, by its name.", ("name", "string", "The control's name, for example Start or Search")),
+        Tool("click_ui", "Click a button or control that is visible on the screen, by its name.", ("name", "string", "The control's name, for example Start or Search"), ("?button", "string", "left (default), right or middle"), ("?double", "boolean", "Double click")),
+        Tool("scroll", "Scroll the window under the mouse pointer.", ("direction", "string", "up, down, left or right"), ("?amount", "integer", "Wheel notches, default 3")),
+        Tool("drag_ui", "Drag one visible control onto another with the mouse.", ("from", "string", "Name of the thing to drag"), ("to", "string", "Name of where to drop it")),
+        Tool("draw_on_screen", "Mark a visible control for the user without touching it.", ("name", "string", "The control's name"), ("?shape", "string", "circle (default), highlight or arrow")),
         Tool("web_lookup", "Search the web (Google, through the user's Chrome when connected) and read the results here. Use it for current facts, news, prices, weather and anything you may not know.", ("query", "string", "What to look up")),
         Tool("browser_read", "Read the text of a web page in the user's own Chrome: the page they are looking at, or a web address you give.", ("?url", "string", "A web address; leave empty to read the page the user is on")),
         Tool("browser_tabs", "List the tabs open in the user's Chrome."),
@@ -301,6 +312,9 @@ public sealed partial class PcAgent
         "type_text" => "Typing",
         "press_keys" => $"Pressing {Str(a, "keys")}",
         "click_ui" => $"Clicking {Str(a, "name")}",
+        "scroll" => $"Scrolling {Str(a, "direction")}",
+        "drag_ui" => $"Dragging {Str(a, "from")} to {Str(a, "to")}",
+        "draw_on_screen" => $"Marking {Str(a, "name")}",
         "web_lookup" => $"Looking up {Str(a, "query")}",
         "read_webpage" => "Reading a web page",
         "browser_read" => "Reading the page in Chrome",
@@ -495,23 +509,55 @@ public sealed partial class PcAgent
 
             case "type_text":
             {
-                ForegroundTracker.RestoreExternal();
-                await Task.Delay(250);
-                SendKeys.SendWait(EscapeKeys(Str(a, "text")));
-                return "Typed the text.";
+                var text = Str(a, "text");
+                if (await Task.Run(() => Desktop.Focus(settings)) is { } no) return no;
+                if (Risk.Typing(text, Desktop.WindowTitle()) && !await Allow("Typing this would send it. Go ahead?\n" + Short(text))) return "The user denied it.";
+                if (await Task.Run(() => Desktop.Focus(settings)) is { } still) return still;
+                return await Task.Run(() => Desktop.Type(text, stop));
             }
 
             case "press_keys":
             {
-                var seq = ToSendKeys(Str(a, "keys"));
-                if (seq == null) return "I can't press that key combination.";
-                ForegroundTracker.RestoreExternal();
-                await Task.Delay(250);
-                SendKeys.SendWait(seq);
-                return "Pressed " + Str(a, "keys");
+                var keys = Str(a, "keys");
+                if (Input.ParseChord(keys) == null) return "I can't press that key combination.";
+                if (await Task.Run(() => Desktop.Focus(settings)) is { } no) return no;
+                var window = Desktop.WindowTitle();
+                if (Risk.Keys(keys, window) && !await Allow($"Press {keys} in {window}?")) return "The user denied it.";
+                if (await Task.Run(() => Desktop.Focus(settings)) is { } still) return still;
+                return await Task.Run(() => Input.Press(keys)) ? "Pressed " + keys : "Windows blocked the key press.";
             }
 
-            case "click_ui": return await ClickUi(Str(a, "name"));
+            case "click_ui": return await ClickUi(Str(a, "name"), Str(a, "button"), Bool(a, "double"));
+
+            case "scroll":
+            {
+                var direction = Str(a, "direction").ToLowerInvariant();
+                if (direction is not ("up" or "down" or "left" or "right")) return "The direction is up, down, left or right.";
+                if (await Task.Run(() => Desktop.Focus(settings)) is { } no) return no;
+                int notches = Int(a, "amount") is > 0 and var n ? Math.Min(n, 30) : 3;
+                return await Task.Run(() => Desktop.Scroll(direction, notches));
+            }
+
+            case "drag_ui":
+            {
+                if (await Task.Run(() => Desktop.Focus(settings)) is { } no) return no;
+                var from = await Desktop.FindAsync(Str(a, "from"));
+                var to = await Desktop.FindAsync(Str(a, "to"));
+                if (from == null || to == null) return "I couldn't find both of those on the screen.";
+                // A drop on a bin or a send box cannot be undone.
+                if (Risk.Name(to.Name) && !await Allow($"Drag {from.Name} onto {to.Name}?")) return "The user denied it.";
+                if (await Task.Run(() => Desktop.Focus(settings)) is { } still) return still;
+                return await Task.Run(() => Input.Drag(new System.Drawing.Point(from.X, from.Y), new System.Drawing.Point(to.X, to.Y), stop)) ? $"Dragged {from.Name} to {to.Name}." : "The drag didn't finish.";
+            }
+
+            case "draw_on_screen":
+            {
+                var target = await Desktop.FindAsync(Str(a, "name"));
+                if (target == null) return $"I couldn't find \"{Str(a, "name")}\" on the screen.";
+                var shape = Str(a, "shape");
+                Desktop.Draw?.Invoke(shape is "highlight" or "arrow" ? shape : "circle", target.Area);
+                return "Marked " + target.Name + ".";
+            }
 
             case "web_lookup": return await SystemTools.WebSearchAsync(Str(a, "query"));
             case "read_webpage": return await SystemTools.WebFetchAsync(Str(a, "url"));
@@ -682,56 +728,30 @@ public sealed partial class PcAgent
         return closed > 0 ? $"Asked {closed} window(s) of {q} to close." : "It has no window to close. I can force close it if you want.";
     }
 
-    static async Task<string> ClickUi(string name)
+    async Task<string> ClickUi(string name, string button, bool twice)
     {
-        var items = await Task.Run(() => UiLocator.Collect());
-        var hit = UiLocator.Lexical(name, items);
-        if (hit == null) return $"I couldn't find \"{name}\" on the screen.";
-        SetCursorPos((int)hit.X, (int)hit.Y);
-        await Task.Delay(120);
-        mouse_event(0x0002, 0, 0, 0, UIntPtr.Zero);
-        mouse_event(0x0004, 0, 0, 0, UIntPtr.Zero);
-        return "Clicked " + hit.Name + ".";
+        if (await Task.Run(() => Desktop.Focus(settings)) is { } no) return no;
+        var target = await Desktop.FindAsync(name);
+        if (target == null) return $"I couldn't find \"{name}\" on the screen.";
+        if (Risk.Name(target.Name))
+        {
+            if (!await Allow($"Click \"{target.Name}\" in {Desktop.WindowTitle()}?")) return "The user denied it.";
+            if (await Task.Run(() => Desktop.Focus(settings)) is { } still) return still;
+            // The screen may have changed while the question was open, so look again.
+            var now = await Desktop.FindAsync(name);
+            if (now == null || now.Name != target.Name) return "The screen changed, so I didn't click.";
+            target = now;
+        }
+        stop.ThrowIfCancellationRequested();
+        button = button.ToLowerInvariant() is "right" or "middle" ? button.ToLowerInvariant() : "left";
+        return await Task.Run(() => Desktop.Click(target, button, twice ? 2 : 1)) ? "Clicked " + target.Name + "." : "Windows blocked the click.";
     }
 
-    static string EscapeKeys(string text)
+    // In dry-run mode nothing changes. A click or drag target is still circled, so you can see what was meant.
+    async Task<string> DryRunAsync(string name, JsonObject a)
     {
-        var sb = new StringBuilder();
-        foreach (var c in text)
-        {
-            if ("+^%~(){}[]".Contains(c)) sb.Append('{').Append(c).Append('}');
-            else if (c == '\n') sb.Append("{ENTER}");
-            else sb.Append(c);
-        }
-        return sb.ToString();
-    }
-
-    static string? ToSendKeys(string keys)
-    {
-        var parts = keys.ToLowerInvariant().Split('+', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        var mods = new StringBuilder();
-        string key = "";
-        foreach (var p in parts)
-        {
-            if (p is "ctrl" or "control") mods.Append('^');
-            else if (p == "alt") mods.Append('%');
-            else if (p == "shift") mods.Append('+');
-            else key = p;
-        }
-        string? k = key switch
-        {
-            "enter" or "return" => "{ENTER}",
-            "tab" => "{TAB}",
-            "esc" or "escape" => "{ESC}",
-            "backspace" => "{BACKSPACE}",
-            "delete" or "del" => "{DEL}",
-            "space" => " ",
-            "up" => "{UP}", "down" => "{DOWN}", "left" => "{LEFT}", "right" => "{RIGHT}",
-            "home" => "{HOME}", "end" => "{END}", "pageup" => "{PGUP}", "pagedown" => "{PGDN}",
-            _ when Regex.IsMatch(key, @"^f\d{1,2}$") => "{" + key.ToUpperInvariant() + "}",
-            _ when key.Length == 1 => EscapeKeys(key),
-            _ => null
-        };
-        return k == null ? null : mods + k;
+        var mark = name switch { "click_ui" => Str(a, "name"), "drag_ui" => Str(a, "from"), _ => "" };
+        if (mark.Length > 0 && await Desktop.FindAsync(mark) is { } target) Desktop.Draw?.Invoke("circle", target.Area);
+        return $"Dry run is on, so nothing was changed. This step would have been: {Describe(name, a)}.";
     }
 }

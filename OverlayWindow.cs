@@ -122,6 +122,36 @@ public sealed class OverlayWindow : Window
         t.ScaleX = baseScale; t.ScaleY = baseScale;
     });
 
+    // A circle, highlight or arrow over part of the screen (screen pixels). It fades after a few seconds.
+    public async void Draw(string shape, Rect area)
+    {
+        double s = Scale;
+        var r = new Rect((area.X - virt.X) / s, (area.Y - virt.Y) / s, Math.Max(12, area.Width / s), Math.Max(12, area.Height / s));
+        r.Inflate(8, 8);
+        Shape mark;
+        if (shape == "arrow")
+        {
+            var tip = new Point(r.Left, r.Top + r.Height / 2);
+            double from = tip.X > 140 ? tip.X - 120 : tip.X + r.Width + 120;
+            if (from > tip.X) tip.X = r.Right;
+            double back = from < tip.X ? -18 : 18;
+            mark = new Polyline { Points = new PointCollection { new(from, tip.Y - 60), tip, new(tip.X + back, tip.Y - 2), tip, new(tip.X + back / 3, tip.Y - 18) } };
+        }
+        else
+        {
+            mark = shape == "highlight"
+                ? new Rectangle { Width = r.Width, Height = r.Height, RadiusX = 6, RadiusY = 6, Fill = new SolidColorBrush(Color.FromArgb(0x55, 0xFF, 0xD6, 0x0A)) }
+                : new Ellipse { Width = r.Width, Height = r.Height };
+            Canvas.SetLeft(mark, r.X);
+            Canvas.SetTop(mark, r.Y);
+        }
+        mark.Stroke = Blue;
+        mark.StrokeThickness = 3;
+        canvas.Children.Add(mark);
+        await Task.Delay((int)((config?.PointerSeconds ?? 3.5) * 1000));
+        canvas.Children.Remove(mark);
+    }
+
     public async Task FlyToAsync(List<(double x, double y, string label)> targets)
     {
         flying = true;

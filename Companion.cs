@@ -53,15 +53,32 @@ public sealed class Companion
         {
             var clock = System.Diagnostics.Stopwatch.StartNew();
             var command = Instant.Match(question, PcAgent.FindInstalled);
-            if (command != null && (settings.PcControl || command.Action is "time" or "date"))
+            bool local = RemoteContext.Current == null;
+            bool marking = command?.Action is "circle" or "highlight" or "point";
+            if (command != null && Instant.Usable(command) && (settings.PcControl || command.Action is "time" or "date") && (local || !marking))
             {
                 // Typed or spoken on the PC these run at once; from the phone, locking or opening apps still asks.
-                if (RemoteContext.Current is { } r && command.Action is "open" or "lock" && !await r.Confirm($"{r.Channel} request: {command.Action} {command.Name}?"))
+                var stop = Panic.Token;
+                if (settings.DryRun && !marking && command.Action is not ("time" or "date"))
+                {
+                    Answer(question, "instant", $"Dry run is on. I would do: {command.Action.Replace('_', ' ')} {command.Name}".Trim() + ".");
+                    return true;
+                }
+                if (RemoteContext.Current is { } r && command.Action is not ("time" or "date" or "volume_up" or "volume_down" or "volume_set" or "mute" or "unmute" or "play_pause" or "next" or "previous" or "brightness_set" or "brightness_up" or "brightness_down")
+                    && !await r.Confirm($"{r.Channel} request: {command.Action.Replace('_', ' ')} {command.Name}?"))
                 {
                     Answer(question, "instant", "Okay, I won't.");
                     return true;
                 }
-                var done = Instant.Run(command);
+                // Keys and clicks that send, delete or close something ask first.
+                var risky = settings.AskBeforeRisky && local ? await Task.Run(() => Instant.RiskQuestion(command)) : null;
+                if (risky != null && !await Confirm(risky))
+                {
+                    Answer(question, "instant", "Okay, I won't.");
+                    return true;
+                }
+                if (stop.IsCancellationRequested) return true;
+                var done = marking ? await MarkAsync(command) : await Task.Run(() => Instant.Run(command, settings));
                 if (settings.ActionLogEnabled) ActionLog.Add(RemoteContext.Current?.Channel.ToLowerInvariant() ?? "pc", "instant " + command.Action, command.Name, done);
                 Answer(question, $"instant in {clock.ElapsedMilliseconds} ms", done);
                 return true;
@@ -84,6 +101,15 @@ public sealed class Companion
             catch (Exception ex) { Answer(question, "google", "I couldn't reach Google. " + ex.Message); return true; }
         }
         return false;
+    }
+
+    async Task<string> MarkAsync(Instant.Command command)
+    {
+        var target = await Desktop.FindAsync(command.Name);
+        if (target == null) return $"I couldn't find {command.Name} on the screen.";
+        if (command.Action == "point") await overlay.FlyToAsync(new() { (target.X, target.Y, target.Name) });
+        else Desktop.Draw?.Invoke(command.Action, target.Area);
+        return "Here is " + target.Name + ".";
     }
 
     static readonly Regex AppUsageRx = new(@"\b(what|which)\s+apps?\b.*\b(did i use|have i used)\b|\bapp usage\b|\bscreen time\b", RegexOptions.IgnoreCase);
@@ -515,7 +541,7 @@ public sealed class Companion
             {
                 var best = hits[0];
                 FileFinder.ShowInExplorer(best);
-                bool openIt = question.Contains("open", StringComparison.OrdinalIgnoreCase) && System.IO.File.Exists(best) && !question.Contains("explorer", StringComparison.OrdinalIgnoreCase);
+                bool openIt = !settings.DryRun && question.Contains("open", StringComparison.OrdinalIgnoreCase) && System.IO.File.Exists(best) && !question.Contains("explorer", StringComparison.OrdinalIgnoreCase);
                 // Opening a file can run a program, so a request from the phone has to be approved.
                 if (openIt && RemoteContext.Current is { } remote) openIt = await remote.Confirm(remote.Channel + " request: open this file?\n" + best);
                 if (openIt) { try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(best) { UseShellExecute = true }); } catch { } }
@@ -610,11 +636,12 @@ public sealed class Companion
             // The reply streams in: each finished sentence is spoken and shown right away instead of after the whole answer.
             if (RemoteContext.Current == null) StopSpeaking();
             ApplyVoiceSettings();
+            var stop = Panic.Token;
             var shownSoFar = new System.Text.StringBuilder();
             void OnSentence(string sentence)
             {
                 var (clean, _) = LocalVisionClient.Parse(sentence);
-                if (clean.Length == 0) return;
+                if (clean.Length == 0 || stop.IsCancellationRequested) return;
                 shownSoFar.Append(shownSoFar.Length > 0 ? " " : "").Append(clean);
                 status(shownSoFar.ToString());
                 if (!settings.Speak || RemoteContext.Current != null) return;
@@ -624,6 +651,7 @@ public sealed class Companion
             // The small built-in model gets confused by a screenshot nobody asked about, so it only sees one when the question is about the screen.
             bool skipShots = source.StartsWith("ui") || (settings.IsBuiltin && !ScreenIntentRx.IsMatch(question));
             var reply = await claude.AskAsync(question, skipShots ? new List<Shot>() : shots, hint, OnSentence);
+            stop.ThrowIfCancellationRequested();
             var (spoken, _) = LocalVisionClient.Parse(reply);
             bool gotAnswer = !string.IsNullOrWhiteSpace(spoken);
             if (!gotAnswer) spoken = settings.IsOnline ? "The online AI model sent back nothing (it may be busy or rate-limited). Try again, or switch to Local AI from the engine menu." : "The AI sent back nothing. Please try again.";
@@ -634,6 +662,7 @@ public sealed class Companion
             Log.Write(settings, $"q={question}\n  source={source} by={ModelGateway.LastProvider} phrases=[{string.Join(" | ", phrases)}] items={items.Count}\n  reply={reply}\n  targets=[{string.Join("; ", targets.Select(t => $"({t.x:0},{t.y:0}) {t.label}"))}]");
             if (targets.Count > 0 && RemoteContext.Current == null) await overlay.FlyToAsync(targets);
         }
+        catch (OperationCanceledException) { status("Stopped."); }
         catch (Exception ex) { status("Error: " + ex.Message); }
         finally { busy = false; }
     }

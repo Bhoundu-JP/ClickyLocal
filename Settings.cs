@@ -58,6 +58,11 @@ public sealed class Settings
     // ---------- features added from the Open Ultron gap list (see NOTICE) ----------
 
     public bool InstantCommands { get; set; } = true;
+    public bool EscStop { get; set; } = true;                // press Esc twice to stop everything
+    public bool HidePasswordWindows { get; set; } = true;    // black out password managers in screenshots
+    public bool DryRun { get; set; }                         // say and show what would happen, change nothing
+    public string PrivateApp { get; set; } = "";             // process name; when set, only that app is seen
+    public bool McpEnabled { get; set; }                     // let other AI programs connect with --mcp
     public bool RedactSecrets { get; set; } = true;
 
     // Free model router: tries each provider in order, then this PC.

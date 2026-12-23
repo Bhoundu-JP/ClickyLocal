@@ -15,6 +15,9 @@ public static partial class EvalChecks
 {
     public static string Run(string which)
     {
+        if (which == "safety") return Safety();
+        if (which == "desktop") return DesktopCheck();
+        if (which == "mcp") return Mcp();
         if (which == "screen") return Screen();
         if (which == "voice") return Voice();
         if (which == "router") return Task.Run(Router).GetAwaiter().GetResult();

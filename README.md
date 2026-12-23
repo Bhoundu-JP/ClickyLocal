@@ -40,7 +40,17 @@ By default everything runs locally: the language model (Ollama), speech recognit
 
 **Instant commands and safety**
 - Time, date, volume, mute, media keys, brightness, lock and "open <app>" run without the model.
+- So do "scroll down", "page up", "next tab", "zoom in", "double click", "press control s", "type hello", "circle the search button", "again" and "a little more".
 - Passwords, one-time codes, card numbers, CVV, Aadhaar, PAN, API keys and bearer tokens are masked before any model, log or memory sees them. In screenshots they are blacked out using the text recognition built into Windows. Text recognition can miss a line, so this is a safety net and not a guarantee.
+
+**Control and privacy**
+- Press `Esc` twice to stop the agent, background jobs, speech and any open question. On by default.
+- Password manager windows are painted black in screenshots. On by default. Clicky recognises common ones by name, so an unusual one can be missed.
+- Clicks, keys and typing that look like they send, delete, buy or close something ask first. The check reads button names and window titles, so it can miss one.
+- Clicky does not type into password fields.
+- Dry run: Clicky says and circles what it would do, and changes nothing. Off by default.
+- One app only: name a program, and everything else is black in screenshots and out of reach for clicks and typing. Off by default.
+- MCP server: another AI program can use Clicky through `ClickyLocal.exe --mcp`. Off by default. You allow each session on this PC.
 
 **Online services (all off until you switch them on)**
 - Free model router: an ordered list of OpenAI-compatible providers, then Ollama or the built-in AI.
@@ -120,6 +130,8 @@ Settings live in `%APPDATA%\ClickyLocal\settings.json` and are edited in the app
 |---|---|
 | Engine | built-in AI |
 | Instant commands, hide secrets | on |
+| Stop with Esc twice, black out password managers | on |
+| Dry run, one app only, MCP server | off |
 | Router, Gmail, Calendar, Telegram, Discord, voice control, action log, app usage, morning brief, cleanup | off |
 | Local model | `qwen3.5:4b` at `http://localhost:11434` |
 | Online API base URL | `https://integrate.api.nvidia.com/v1` |
@@ -164,4 +176,4 @@ C# on .NET 9 · WPF + Windows Forms · NAudio · System.Speech (fallback voice) 
 
 ## Status
 
-Personal project. No license has been chosen yet, so all rights are reserved by default. Ideas and patterns ported from Open Ultron are credited in [NOTICE](NOTICE).
+Personal project. No license has been chosen yet, so all rights are reserved by default. Ideas and patterns ported from Open Ultron are credited in [NOTICE](NOTICE), and so are those from Freefall.

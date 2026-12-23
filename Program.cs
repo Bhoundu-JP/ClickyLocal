@@ -13,6 +13,23 @@ public static class Program
     public static void Main()
     {
         var cli = Environment.GetCommandLineArgs();
+
+        // CLI mode: run a single command and exit
+        int cliIndex = Array.IndexOf(cli, "--cli");
+        if (cliIndex > 0 && cliIndex + 1 < cli.Length)
+        {
+            RunCli(cli[cliIndex + 1]);
+            return;
+        }
+
+        // MCP server mode: run as stdio MCP server
+        int mcpIndex = Array.IndexOf(cli, "--mcp");
+        if (mcpIndex > 0)
+        {
+            RunMcpServer();
+            return;
+        }
+
         int selfTest = Array.IndexOf(cli, "--selftest-job");
         if (selfTest > 0 && selfTest + 1 < cli.Length) { SelfTestJob(cli[selfTest + 1]); return; }
 
@@ -29,6 +46,8 @@ public static class Program
         overlay.ApplySettings(settings);
         NotchWindow notch = null!;
         using var hook = new KeyboardHook { Mode = settings.Hotkey };
+        UiLocator.Scope = () => settings.PrivateApp;
+        Desktop.Draw = (shape, area) => app.Dispatcher.BeginInvoke(() => overlay.Draw(shape, area));
         var recorder = new Recorder();
 
         void Say(string t) => notch?.SetStatus(t);
@@ -143,6 +162,15 @@ public static class Program
             await companion.AskAsync(text);
         }
 
+        // Esc twice stops the agent, background jobs, speech and any open question.
+        hook.EscTwice += () => { if (settings.EscStop) Panic.Trigger(); };
+        Panic.Stopped += () => app.Dispatcher.BeginInvoke(() =>
+        {
+            companion.StopSpeaking();
+            notch.Answer(false);
+            Say("Stopped.");
+        });
+
         hook.PttDown += StartTalk;
         hook.PttUp += StopTalk;
         hook.DoubleTapCtrl += () => app.Dispatcher.BeginInvoke(() => notch.ShowChatInput());
@@ -244,7 +272,7 @@ public static class Program
             {
                 // Runs one request through the normal tool-using agent (foreground settings) and records the answer.
                 var agent = new PcAgent(settings, new LocalVisionClient(settings));
-                var reply = agent.RunAsync(topic[4..], _ => Task.FromResult(true), _ => { }).GetAwaiter().GetResult();
+                var reply = agent.RunAsync(topic[4..], Consent.AskAsync, _ => { }).GetAwaiter().GetResult();
                 System.IO.File.WriteAllText(outFile, reply);
                 return;
             }
@@ -324,5 +352,67 @@ public static class Program
             System.IO.File.WriteAllText(outFile, $"status: {job.Status}\nprogress: {job.Progress}\nfile: {job.ArtifactPath}\n\n{job.Result}");
         }
         catch (Exception ex) { System.IO.File.WriteAllText(outFile, "error: " + ex); }
+        }
+
+    // "ClickyLocal.exe --cli <command>" runs one request and prints the answer.
+    // Risky actions open an Allow / Deny window; they are never approved automatically.
+    static void RunCli(string command)
+    {
+        var settings = Headless();
+        settings.AskBeforeRisky = true;
+        var agent = new PcAgent(settings, new LocalVisionClient(settings));
+        Console.WriteLine(WithStopKey(settings, () => agent.RunAsync(command, Consent.AskAsync, _ => { })));
+    }
+
+    // "ClickyLocal.exe --mcp" lets another AI program connect. Off unless switched on in Settings.
+    static void RunMcpServer()
+    {
+        if (!Settings.Load().McpEnabled)
+        {
+            Console.Error.WriteLine("Clicky's MCP server is off. Switch it on in Settings > Features.");
+            Environment.ExitCode = 1;
+            return;
+        }
+        var settings = Headless();
+        WithStopKey(settings, async () =>
+        {
+            var utf8 = new System.Text.UTF8Encoding(false);
+            using var input = new System.IO.StreamReader(Console.OpenStandardInput(), utf8);
+            using var output = new System.IO.StreamWriter(Console.OpenStandardOutput(), utf8) { AutoFlush = true };
+            await new ClickyMcpServer(settings, input, output, Consent.AskAsync).RunAsync();
+            return "";
+        });
+    }
+
+    static Settings Headless()
+    {
+        var settings = Settings.Load();
+        Bundle.EnsureUnpacked();
+        Extras.SeedBuiltIns();
+        Profile.Seed(settings);
+        Vocab.Seed();
+        UiLocator.Scope = () => settings.PrivateApp;
+        ForegroundTracker.Start();
+        OllamaServer.EnsureAsync(settings, _ => { }).GetAwaiter().GetResult();
+        return settings;
+    }
+
+    // Runs work on a background thread while this one answers the keyboard hook, so Esc twice works.
+    static string WithStopKey(Settings settings, Func<Task<string>> work)
+    {
+        var app = new System.Windows.Application { ShutdownMode = System.Windows.ShutdownMode.OnExplicitShutdown };
+        using var hook = new KeyboardHook { Mode = "" };
+        hook.EscTwice += () => { if (settings.EscStop) Panic.Trigger(); };
+        var result = "";
+        app.Startup += async (_, _) =>
+        {
+            hook.Start();
+            try { result = await Task.Run(work); }
+            catch (OperationCanceledException) { result = "Stopped."; }
+            catch (Exception ex) { result = "Error: " + ex.Message; Console.Error.WriteLine(result); }
+            app.Shutdown();
+        };
+        app.Run();
+        return result;
     }
 }

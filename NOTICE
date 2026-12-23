@@ -30,5 +30,25 @@ What was ported, and from where:
   Maintenance.cs     temporary-file cleanup, startup apps
                      src/ultron/server/pc_control.py
 
-ClickyLocal is not affiliated with or endorsed by the Open Ultron or OpenJarvis
-authors.
+Other parts port ideas and code patterns from Freefall
+(https://github.com/walidboulanouar/freefall), Copyright (c) 2026 Freefall
+contributors, licensed under the MIT License. A copy of that license is in
+third-party/freefall-LICENSE.txt. The code was rewritten in C#; no Rust or
+Python source is included.
+
+  Safety.cs          stop key, "ask first" words and keys, hidden windows
+                     clients/core/src/safety.rs, privacy.rs,
+                     src/freefall/safety/gate.py
+  Input.cs           mouse and keyboard input
+                     clients/windows/src/win/input.rs, keys.rs
+  Desktop.cs         finding and pressing controls
+                     clients/windows/src/uia.rs
+  KeyboardHook.cs    Esc twice to stop
+                     clients/windows/src/hooks.rs
+  Instant.cs         scroll, key, click and typing commands
+                     src/freefall/instant.py
+  ClickyMcpServer.cs the MCP server's tool set
+                     src/freefall/mcp_server.py
+
+ClickyLocal is not affiliated with or endorsed by the Open Ultron, OpenJarvis or
+Freefall authors.

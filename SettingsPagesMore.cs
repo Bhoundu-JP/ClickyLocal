@@ -30,9 +30,18 @@ public sealed partial class SettingsPages
         var page = NewPage("Switch features on or off.");
         page.Children.Add(Section("Speed and safety"));
         page.Children.Add(Card(
-            Switch("Instant commands", "Time, date, volume, media keys, brightness, lock and \"open <app>\" run without the AI.", s.InstantCommands, v => s.InstantCommands = v),
+            Switch("Instant commands", "Time, date, volume, media keys, brightness, scroll, click, keys, typing, lock and \"open <app>\" run without the AI.", s.InstantCommands, v => s.InstantCommands = v),
             Switch("Hide secrets", "Masks passwords, codes, cards, Aadhaar, PAN and keys before any AI sees them, also in screenshots.", s.RedactSecrets, v => s.RedactSecrets = v),
             Switch("Keep my name off online AI", "Replaces your name with \"the user\" in requests to online models.", s.HideNameOnline, v => s.HideNameOnline = v)));
+
+        page.Children.Add(Section("Control and privacy"));
+        page.Children.Add(Card(
+            Switch("Stop with Esc twice", "Press Esc twice within a second to stop everything Clicky is doing.", s.EscStop, v => s.EscStop = v),
+            Switch("Black out password managers", "Their windows are painted black in every screenshot.", s.HidePasswordWindows, v => s.HidePasswordWindows = v),
+            Switch("Dry run", "Clicky says and circles what it would do, and changes nothing.", s.DryRun, v => s.DryRun = v),
+            Row("See one app only", "Process name, for example notepad. Everything else is black, and clicks and typing stay in it. Empty means the whole screen.",
+                Box(s.PrivateApp, v => { s.PrivateApp = v.Trim(); Save(); }, 160)),
+            Switch("Let other AI programs connect", "Through \"ClickyLocal.exe --mcp\". It asks you before the first use and before anything risky.", s.McpEnabled, v => s.McpEnabled = v)));
 
         page.Children.Add(Section("Voice control"));
         page.Children.Add(Card(

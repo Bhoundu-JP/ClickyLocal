@@ -51,9 +51,13 @@ public static class UiLocator
         return Regex.IsMatch(cleaned, @"[A-Za-z]{3}") ? cleaned : question;
     }
 
+    // Set once at startup to the "one app only" setting.
+    public static Func<string> Scope { get; set; } = () => "";
+
     static List<IntPtr> Windows()
     {
         var list = new List<IntPtr>();
+        var scope = Scope();
         var tray = FindWindow("Shell_TrayWnd", null);
         if (tray != IntPtr.Zero) list.Add(tray);
         var sec = IntPtr.Zero;
@@ -66,11 +70,13 @@ public static class UiLocator
             if (top >= 3) return false;
             if (!IsWindowVisible(h) || IsIconic(h) || GetWindowTextLength(h) == 0) return true;
             GetWindowThreadProcessId(h, out var pid);
-            if (pid == me) return true;
+            if (pid == me || !ScreenPrivacy.MayRead(h, scope)) return true;
             list.Add(h);
             top++;
             return true;
         }, IntPtr.Zero);
+        // In one-app mode the taskbar is not part of that app.
+        if (scope.Trim().Length > 0) list.RemoveAll(h => !ScreenPrivacy.MayRead(h, scope));
         return list;
     }
 

@@ -17,6 +17,26 @@ public static class Instant
     static readonly Regex Lead = new(@"^(?:\s*(?:(?:hey|ok|okay)\s+clicky|clicky|hey|please|can you|could you|would you|will you)\b[\s,]*)+", O);
     static readonly Regex Tail = new(@"(?:[\s,]+(?:please|for me|now|thanks|thank you))*[\s.!?]*$", O);
 
+    static readonly Regex Tasky = new(@"^(?:a|an|the|my|some|this|that|new)\b|\b(?:to|into|in|for|about|saying|and then)\b", O);
+
+    // The last scroll, so "again" and "a little more" know what to repeat for a short while.
+    static (string action, int notches, DateTime at) lastScroll;
+
+    public static bool Usable(Command c) => c.Action is not ("again" or "little_more") || (DateTime.UtcNow - lastScroll.at).TotalSeconds < 15;
+
+    // The question to ask before a command that may send, delete or close something, or null.
+    public static string? RiskQuestion(Command c)
+    {
+        if (c.Action == "keys" && Risk.Keys(c.Name, Desktop.WindowTitleBehind())) return $"Press {c.Name}?";
+        if (c.Action is "click" or "double_click")
+        {
+            var p = Input.Pointer();
+            var name = Desktop.NameAt(p.X, p.Y);
+            if (Risk.Name(name) && name.Length < 60) return $"Click \"{name}\"?";
+        }
+        return null;
+    }
+
     static Regex R(string p) => new("^(?:" + p + ")$", O);
 
     static readonly (Regex rx, string action)[] Patterns =
@@ -35,6 +55,17 @@ public static class Instant
         (R(@"brightness up|increase (?:the )?brightness|brighter"), "brightness_up"),
         (R(@"brightness down|decrease (?:the )?brightness|dimmer|dim the screen"), "brightness_down"),
         (R(@"lock (?:my |the )?(?:pc|computer|laptop|screen|system)"), "lock"),
+        (R(@"scroll (up|down|left|right)(?: (\d{1,2})(?: (?:times|notches|steps|lines))?| (a little(?: bit)?|a lot|more))?"), "scroll"),
+        (R(@"page (up|down)"), "page"),
+        (R(@"(?:(?:go|switch) to )?(?:the )?next tab"), "tab_next"),
+        (R(@"(?:(?:go|switch) to )?(?:the )?(?:previous|prev) tab"), "tab_previous"),
+        (R(@"zoom (in|out)"), "zoom"),
+        (R(@"(?:(double|right)[ -])?click(?: (?:here|there|it|that))?"), "click"),
+        (R(@"(?:again|once more|one more time|keep going|keep scrolling|scroll more)"), "again"),
+        (R(@"(?:a )?(?:little|tiny|bit) (?:bit )?more"), "little_more"),
+        (R(@"press ([a-z0-9+ =.,/-]{1,25})"), "keys"),
+        (R(@"type (.{1,50})"), "type"),
+        (R(@"(circle|highlight|point at|point to) (?:the |my )?(.{2,40}?)(?: button| icon)?"), "mark"),
         (R(@"(?:open|launch|start)(?: up)? (?:the )?([a-z0-9][a-z0-9 .+#-]{1,40}?)(?: app)?"), "open"),
     };
 
@@ -47,6 +78,37 @@ public static class Instant
         {
             var m = rx.Match(t);
             if (!m.Success) continue;
+            switch (action)
+            {
+                case "scroll":
+                {
+                    int notches = m.Groups[2].Success ? int.Parse(m.Groups[2].Value)
+                        : m.Groups[3].Value.ToLowerInvariant() is var how && how.StartsWith("a little") ? 1 : how == "a lot" ? 10 : 3;
+                    return notches is 0 or > 30 ? null : new Command("scroll_" + m.Groups[1].Value.ToLowerInvariant(), notches);
+                }
+                case "page": return new Command("keys", 0, "page" + m.Groups[1].Value.ToLowerInvariant());
+                case "tab_next": return new Command("keys", 0, "ctrl+tab");
+                case "tab_previous": return new Command("keys", 0, "ctrl+shift+tab");
+                case "zoom": return new Command("keys", 0, m.Groups[1].Value.Equals("in", StringComparison.OrdinalIgnoreCase) ? "ctrl+plus" : "ctrl+minus");
+                case "click": return new Command(m.Groups[1].Success ? m.Groups[1].Value.ToLowerInvariant() + "_click" : "click");
+                case "keys":
+                {
+                    var chord = Regex.Replace(m.Groups[1].Value.ToLowerInvariant().Trim(), @"^(?:the )?|(?: key)$", "");
+                    chord = Regex.Replace(chord, @"\b(control|ctrl|alt|shift|windows|win) ", "$1+").Replace("control", "ctrl");
+                    return Input.ParseChord(chord) == null ? null : new Command("keys", 0, chord);
+                }
+                case "type":
+                {
+                    var words = m.Groups[1].Value.Trim();
+                    // "type a message to Sam saying..." is a task for the model, not words to type.
+                    return Tasky.IsMatch(words) ? null : new Command("type", 0, words.Trim('"'));
+                }
+                case "mark":
+                {
+                    var verb = m.Groups[1].Value.ToLowerInvariant();
+                    return new Command(verb.StartsWith("point") ? "point" : verb, 0, m.Groups[2].Value.Trim());
+                }
+            }
             if (action == "open")
             {
                 var app = findApp(m.Groups[1].Value.Trim());
@@ -58,8 +120,26 @@ public static class Instant
         return null;
     }
 
-    public static string Run(Command c)
+    public static string Run(Command c, Settings s)
     {
+        if (c.Action is "keys" or "type" or "click" or "double_click" or "right_click" or "again" or "little_more" || c.Action.StartsWith("scroll_"))
+        {
+            if (Desktop.Focus(s) is { } no) return no;
+            var p = Input.Pointer();
+            switch (c.Action)
+            {
+                case "keys": return Input.Press(c.Name) ? $"Pressed {c.Name}." : "Windows blocked the key press.";
+                case "type": return Desktop.Type(c.Name, Panic.Token);
+                case "click": return Input.Click(p.X, p.Y) ? "Clicked." : "Windows blocked the click.";
+                case "double_click": return Input.Click(p.X, p.Y, "left", 2) ? "Double clicked." : "Windows blocked the click.";
+                case "right_click": return Input.Click(p.X, p.Y, "right") ? "Right clicked." : "Windows blocked the click.";
+                case "again": return Desktop.Scroll(lastScroll.action, lastScroll.notches);
+                case "little_more": return Desktop.Scroll(lastScroll.action, Math.Max(1, lastScroll.notches / 2));
+                default:
+                    lastScroll = (c.Action[7..], c.Number, DateTime.UtcNow);
+                    return Desktop.Scroll(lastScroll.action, c.Number);
+            }
+        }
         switch (c.Action)
         {
             case "time": return $"It's {DateTime.Now:h:mm tt}.";

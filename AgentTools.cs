@@ -15,11 +15,16 @@ public sealed partial class PcAgent
 
     // After outside text has been read, these need a yes even if risky-action prompts are off.
     static readonly HashSet<string> ActsOnPc = new()
-    { "open_url", "open_path", "run_command", "write_file", "move_path", "copy_path", "delete_path", "close_app", "type_text", "press_keys", "click_ui", "set_clipboard", "browser_click", "browser_type", "browser_open" };
+    { "open_url", "open_path", "run_command", "write_file", "move_path", "copy_path", "delete_path", "close_app", "type_text", "press_keys", "click_ui", "scroll", "drag_ui", "set_clipboard", "browser_click", "browser_type", "browser_open" };
 
     // A request from the phone can't see the screen, so these always need approval: they act on the PC or send its content out.
     static readonly HashSet<string> RemoteNeedsOk = new(ActsOnPc)
     { "read_file", "get_clipboard", "open_app", "find_and_show", "show_in_explorer", "find_files", "list_files", "lock_pc", "browser_read", "browser_tabs" };
+
+    // Dry run allows only tools that look and never change anything.
+    static readonly HashSet<string> ReadOnlyTools = new()
+    { "list_files", "find_files", "read_file", "pc_info", "app_usage", "startup_apps", "gmail_unread", "gmail_search", "gmail_read", "calendar_events",
+      "web_lookup", "read_webpage", "browser_read", "browser_tabs", "get_clipboard", "draw_on_screen", "recall", "search_past_chats", "read_past_chat", "use_skill" };
 
     bool tainted;
 

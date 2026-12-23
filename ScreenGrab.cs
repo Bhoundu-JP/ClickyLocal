@@ -27,7 +27,19 @@ public static class ScreenGrab
             var b = screens[i].Bounds;
             if (!allScreens && !b.Contains(cursor)) continue;
             using var full = new Bitmap(b.Width, b.Height);
+            // Password managers and, in one-app mode, everything outside that app are painted black.
+            // The window list is read before and after the grab, so a window that just moved is still covered.
+            var s = redact;
+            using var before = s == null ? null : ScreenPrivacy.Hidden(b, s.HidePasswordWindows, s.PrivateApp);
             using (var g = Graphics.FromImage(full)) g.CopyFromScreen(b.Location, Point.Empty, b.Size);
+            if (s != null)
+            {
+                using var after = ScreenPrivacy.Hidden(b, s.HidePasswordWindows, s.PrivateApp);
+                after.Union(before!);
+                after.Translate(-b.X, -b.Y);
+                using var g = Graphics.FromImage(full);
+                g.FillRegion(Brushes.Black, after);
+            }
             if (redact is { RedactSecrets: true } && !ScreenRedactor.Cover(full, redact) && redact.IsOnline) continue;
 
             double scale = Math.Min(1.0, (double)MaxWidth / b.Width);
